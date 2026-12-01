@@ -457,5 +457,14 @@ export const KV = {
   mail: { seen: family<string[], [mailbox: string]>('mail-seen:') },
   /** Message ids already seen, per OneBot instance: two bridges on the same endpoint must not share a cursor. */
   qq: { seen: family<string[], [instance: string]>('qq-seen:'),
-    pending: family<Array<{ account: string; message: Record<string, unknown> }>, [instance: string]>('qq-pending:') },
+    pending: family<Array<{ account: string; message: Record<string, unknown> }>, [instance: string]>('qq-pending:'),
+    /** OneBot 入站健康观测记录（最近群聊/私聊入站时间、启动时间与事件通道状态），用于识别“能发不能收”。 */
+    inbound: family<{
+      startedAt?: string
+      lastIncomingAt?: string
+      lastGroupAt?: string
+      lastPrivateAt?: string
+      wsConnectedAt?: string
+      wsError?: string
+    }, [instance: string]>('qq-inbound:') },
 }

@@ -205,7 +205,7 @@ function routes(runtime: HttpHost): Routes {
     'POST sources/:id/probe': ({ params }) => {
       const instance = runtime.sources.instances().find(item => item.id === params.id && item.installed)
       if (!instance) throw new RouteError(404, 'Source not found')
-      return probeSource(instance)
+      return probeSource(instance, { store })
     },
     'GET settings': () => settingsView(store, runtime.sources, runtime.health, setupState(runtime), runtime.machine.stateDir),
     'POST sources/:id/labels': ({ params }) => runtime.settings.refreshLabels(params.id),

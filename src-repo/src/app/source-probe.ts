@@ -1,11 +1,27 @@
 /** User-requested, non-delivery connectivity checks for saved source settings. */
 import nodemailer from 'nodemailer'
+import { KV } from '../kv.ts'
 import { ImapClient } from '../sources/imap.ts'
 import { MailConfigSchema } from '../sources/mail.ts'
+import { assessOneBotInbound } from '../sources/qq.ts'
 import type { SourceInstance } from '../sources/kind.ts'
+import type { Store } from './store.ts'
 
-export type ProbeState = 'ok' | 'missing' | 'failed' | 'unsupported' | 'unsafe' | 'auth_failed' | 'unreachable' | 'tls_failed'
-export interface SourceProbeResult { checks: Array<{ name: 'onebot' | 'imap' | 'smtp'; state: ProbeState }> }
+export type ProbeState = 'ok' | 'missing' | 'failed' | 'unsupported' | 'unsafe' | 'auth_failed' | 'unreachable' | 'tls_failed' | 'stale' | 'unobserved'
+export interface SourceProbeCheck {
+  name: 'onebot' | 'inbound' | 'imap' | 'smtp'
+  state: ProbeState
+  lastIncomingAt?: string
+  lastGroupAt?: string
+  lastPrivateAt?: string
+  reason?: string
+}
+export interface SourceProbeResult { checks: SourceProbeCheck[] }
+export interface SourceProbeContext {
+  store?: Pick<Store, 'get' | 'read'>
+  nowMs?: number
+  staleMs?: number
+}
 
 /** Classify errors without copying server text, URLs, usernames or credentials into the response. */
 function failure(error: unknown): ProbeState {
@@ -18,18 +34,35 @@ function failure(error: unknown): ProbeState {
   return 'failed'
 }
 
+/** 轻量探测 OneBot `/get_status`（若桥接支持且显式回报 offline/bad，则判定入站异常）。 */
+async function probeOneBotStatus(baseUrl: string, headers: Record<string, string>): Promise<'ok' | 'bad' | 'unsupported'> {
+  try {
+    const response = await fetch(`${baseUrl}/get_status`, {
+      method: 'POST', headers, body: '{}', redirect: 'error', signal: AbortSignal.timeout(3000),
+    })
+    if (!response.ok) return 'unsupported'
+    const body = await response.json() as { status?: unknown; retcode?: unknown; data?: { online?: unknown; good?: unknown } }
+    if (body?.status !== 'ok' && body?.retcode !== 0) return 'unsupported'
+    if (body?.data?.online === false || body?.data?.good === false) return 'bad'
+    return 'ok'
+  } catch {
+    return 'unsupported'
+  }
+}
+
 /** Does not send messages, return endpoint responses or expose credentials. */
-export async function probeSource(instance: SourceInstance): Promise<SourceProbeResult> {
+export async function probeSource(instance: SourceInstance, context?: SourceProbeContext): Promise<SourceProbeResult> {
   if (['qq', 'wechat', 'wecom'].includes(instance.kind)) {
     const endpoint = instance.config.endpoint
     if (typeof endpoint !== 'string' || !endpoint.trim()) return { checks: [{ name: 'onebot', state: 'missing' }] }
     try {
       const base = new URL(endpoint)
       if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) throw new Error('Invalid endpoint')
+      const baseUrl = base.toString().replace(/\/+$/, '')
       const token = instance.config.token
       const headers: Record<string, string> = { 'content-type': 'application/json' }
       if (typeof token === 'string' && token) headers.authorization = `Bearer ${token}`
-      const response = await fetch(`${base.toString().replace(/\/+$/, '')}/get_login_info`, {
+      const response = await fetch(`${baseUrl}/get_login_info`, {
         method: 'POST', headers, body: '{}', redirect: 'error', signal: AbortSignal.timeout(5000),
       })
       if (response.status === 401 || response.status === 403) return { checks: [{ name: 'onebot', state: 'auth_failed' }] }
@@ -49,7 +82,32 @@ export async function probeSource(instance: SourceInstance): Promise<SourceProbe
       } finally { reader.releaseLock() }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { status?: unknown; retcode?: unknown; data?: { user_id?: unknown } }
       if (body.status !== 'ok' || body.retcode !== 0 || !body.data?.user_id) throw new Error('Unexpected gateway response')
-      return { checks: [{ name: 'onebot', state: 'ok' }] }
+      const checks: SourceProbeCheck[] = [{ name: 'onebot', state: 'ok' }]
+      if (context?.store) {
+        const statusCheck = await probeOneBotStatus(baseUrl, headers)
+        const inbound = typeof context.store.get === 'function' ? context.store.get(KV.qq.inbound(instance.id)) : undefined
+        const stats = typeof context.store.read?.triggerStats === 'function' ? context.store.read.triggerStats('') : {}
+        const statsLastAt = stats[instance.id]?.lastAt || undefined
+        const assessment = assessOneBotInbound(
+          {
+            privateMessages: typeof instance.config.privateMessages === 'boolean' ? instance.config.privateMessages : true,
+            eventEndpoint: typeof instance.config.eventEndpoint === 'string' ? instance.config.eventEndpoint : '',
+          },
+          inbound,
+          statsLastAt,
+          context.nowMs,
+          context.staleMs,
+        )
+        checks.push({
+          name: 'inbound',
+          state: statusCheck === 'bad' ? 'failed' : assessment.state,
+          ...(assessment.lastIncomingAt ? { lastIncomingAt: assessment.lastIncomingAt } : {}),
+          ...(assessment.lastGroupAt ? { lastGroupAt: assessment.lastGroupAt } : {}),
+          ...(assessment.lastPrivateAt ? { lastPrivateAt: assessment.lastPrivateAt } : {}),
+          ...(statusCheck === 'bad' ? { reason: 'gatewayOffline' } : assessment.reason ? { reason: assessment.reason } : {}),
+        })
+      }
+      return { checks }
     } catch (error) { return { checks: [{ name: 'onebot', state: failure(error) }] } }
   }
   if (instance.kind !== 'mail') return { checks: [] }

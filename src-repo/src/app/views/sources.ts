@@ -76,6 +76,11 @@ export function setupStepStatus(instance: SourceInstance, step: string, setup: S
   if (instance.kind === 'qqbot' && step === 'credentials')
     return config.appId && config.appSecret ? 'configured' : 'needs_input'
   if (instance.kind === 'github' && step === 'repo') return setup.deployment?.repository ? 'verified' : field('repository')
+  if (instance.kind === 'feishu' && step === 'app') {
+    if (setup.deployment?.feishu) return 'verified'
+    const code = setup.feishuProblem?.code
+    return code === 'feishuNotConfigured' || code === 'feishuNoApp' || code === 'feishuBotNotReady' ? 'needs_input' : 'not_checked'
+  }
   if (instance.kind === 'feishu' && step === 'cli') return setup.deployment?.feishu ? 'verified' : field('cli')
   return 'not_checked'
 }

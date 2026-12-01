@@ -6,9 +6,11 @@
  */
 import { z } from 'zod'
 import { existsSync } from 'node:fs'
+import { KV } from '../kv.ts'
 import type { Settings } from '../policy.ts'
 import type { Store } from './store.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
+import { assessOneBotInbound } from '../sources/qq.ts'
 import type { HealthMap } from './views/sources.ts'
 import type { RuntimeVersionInfo } from './version-info.ts'
 
@@ -56,6 +58,34 @@ export function inspect(settings: Settings, sources: Pick<SourceRegistry, 'insta
       fix: source.state === 'paused'
         ? `Open Settings → Sources → ${source.id} and supply what it is waiting for.`
         : `Open Settings → Sources → ${source.id}: its last poll failed, and the detail above names why.` })
+  }
+  // 检查已就绪的 OneBot 来源是否存在“网关登录正常但入站消息停滞（能发不能收）”隐患。
+  const allStats = typeof store.read?.triggerStats === 'function' ? store.read.triggerStats('') : {}
+  for (const instance of instances.filter(entry => entry.enabled && ['qq', 'wechat', 'wecom'].includes(entry.kind))) {
+    const entry = health[instance.id]
+    if (entry?.state !== 'ready') continue
+    const inbound = typeof store.get === 'function' ? store.get(KV.qq.inbound(instance.id)) : undefined
+    const statsLastAt = allStats[instance.id]?.lastAt || undefined
+    if (!inbound && !statsLastAt) continue
+    const check = assessOneBotInbound(
+      {
+        privateMessages: typeof instance.config.privateMessages === 'boolean' ? instance.config.privateMessages : true,
+        eventEndpoint: typeof instance.config.eventEndpoint === 'string' ? instance.config.eventEndpoint : '',
+      },
+      inbound,
+      statsLastAt,
+    )
+    if (check.state === 'stale' || check.state === 'failed' || check.state === 'missing') {
+      const lastSummary = check.lastIncomingAt ? `lastIncomingAt=${check.lastIncomingAt}` : 'no incoming messages recorded'
+      const privatePart = check.lastPrivateAt ? `, lastPrivateAt=${check.lastPrivateAt}` : ''
+      gaps.push({
+        code: check.reason === 'privateEventEndpointUnset' ? 'onebotPrivateEventUnset' : 'onebotInboundStale',
+        detail: `${instance.id} gateway login succeeded, but inbound health is ${check.state} (${check.reason ?? 'unknown'}; ${lastSummary}${privatePart}).`,
+        fix: check.reason === 'privateEventEndpointUnset'
+          ? `Open Settings → Sources → ${instance.id} and configure the forward WebSocket eventEndpoint, or disable privateMessages if only group polling is used.`
+          : `Send a real test message to ${instance.id} and inspect the OneBot bridge event push / client hook logs; outbound send working does not guarantee inbound delivery.`,
+      })
+    }
   }
   // A Source that is installed but has no instance never receives: the registry lists it, the poller does not run it.
   if (!instances.length) {

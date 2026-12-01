@@ -1,12 +1,13 @@
 /** Plugin configuration and startup verification for repository access and agent CLI identities. */
 import { LIMITS } from './limits.ts'
-import { accessSync, constants, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { delimiter, extname, isAbsolute, join } from 'node:path'
 import type { Volatile } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
-import { runAsWorker, sameDirectory, withoutDirectory, workerBin } from './infra/environment.ts'
+import { ghConfigDir, runAsWorker, sameDirectory, withoutDirectory, workerBin } from './infra/environment.ts'
 import { SetupError } from './setup.ts'
 import { probeSource } from './app/source-probe.ts'
 
@@ -104,8 +105,78 @@ function parsed<T>(schema: z.ZodType<T>, text: string): T | undefined {
   const result = schema.safeParse(value)
   return result.success ? result.data : undefined
 }
+
+/**
+ * 内存态记录因 `gh` 无法读写 `hosts.yml`（例如 Windows 迁移拒绝访问或 token 缺少 `read:org` 作用域）而启用等价令牌回退的部署凭证。
+ * 使用 WeakMap 存储而不挂在可枚举字段上，避免令牌被序列化进 `/orchestrator/api/state`、管理面板或日志。
+ */
+const resolvedGithubAuth = new WeakMap<Deployment['github'], { token: string; source: 'env' | 'hosts_file' }>()
+
+/** 返回部署对象通过等价令牌回退解析到的 `GH_TOKEN` 环境变量；若 `gh` 原生配置已鉴权则返回 `undefined`。 */
+export function githubAuthEnvironment(deployment?: Pick<Deployment, 'github'>): Record<string, string> | undefined {
+  if (!deployment) return undefined
+  const auth = resolvedGithubAuth.get(deployment.github)
+  return auth ? { GH_TOKEN: auth.token } : undefined
+}
+
+/** 从 gh `hosts.yml` 中只读解析 `github.com` 的 `oauth_token`（不触发 gh 配置迁移或磁盘写入）。 */
+export function parseGhHostsToken(content: string): string | undefined {
+  let inGithub = false
+  for (const rawLine of content.split(/\r?\n/)) {
+    const trimmed = rawLine.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    if (!/^\s/.test(rawLine)) {
+      inGithub = /^github\.com\s*:/i.test(trimmed)
+      continue
+    }
+    if (!inGithub) continue
+    const match = /^\s*oauth_token\s*:\s*(.+?)\s*$/.exec(rawLine)
+    if (!match) continue
+    const value = match[1]!.replace(/^['"]|['"]$/g, '').trim()
+    if (value && !/^null$|^~$/i.test(value)) return value
+  }
+  return undefined
+}
+
+/**
+ * 按优先级查找 GitHub CLI 的等价令牌回退：`GH_TOKEN` → `GITHUB_TOKEN` → 只读 `hosts.yml`。
+ * 仅在原生 `gh api user` 鉴权失败时使用，不覆盖已独立登录的机器人账号包装脚本。
+ */
+export function resolveGithubTokenFallback(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  stateDir?: string,
+): { token: string; source: 'env' | 'hosts_file' } | undefined {
+  const fromEnv = (env.GH_TOKEN ?? env.GITHUB_TOKEN ?? '').trim()
+  if (fromEnv) return { token: fromEnv, source: 'env' }
+  const home = (env.USERPROFILE || env.HOME || '').trim() || homedir()
+  const candidates: string[] = []
+  if (env.GH_CONFIG_DIR?.trim()) candidates.push(join(env.GH_CONFIG_DIR.trim(), 'hosts.yml'))
+  if (stateDir) candidates.push(join(ghConfigDir(stateDir), 'hosts.yml'))
+  if (home) candidates.push(join(home, '.config', 'gh', 'hosts.yml'))
+  if (env.APPDATA?.trim()) candidates.push(join(env.APPDATA.trim(), 'GitHub CLI', 'hosts.yml'))
+  if (env.XDG_CONFIG_HOME?.trim()) candidates.push(join(env.XDG_CONFIG_HOME.trim(), 'gh', 'hosts.yml'))
+  const seen = new Set<string>()
+  for (const file of candidates) {
+    const key = process.platform === 'win32' ? file.toLowerCase() : file
+    if (seen.has(key)) continue
+    seen.add(key)
+    try {
+      if (!existsSync(file) || !statSync(file).isFile()) continue
+      const token = parseGhHostsToken(readFileSync(file, 'utf8'))
+      if (token) return { token, source: 'hosts_file' }
+    } catch { /* 无法读取该候选文件时继续尝试下一个路径。 */ }
+  }
+  return undefined
+}
+
 /** Verify the agent's GitHub CLI identity and push access to the configured repository. */
-export async function resolveDeployment(machine: Machine, github: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<Deployment> {
+export async function resolveDeployment(
+  machine: Machine,
+  github: unknown,
+  probe: Probe,
+  path = process.env.PATH ?? '',
+  hostEnv: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<Deployment> {
   const { stateDir } = machine
   const accounts = GithubAccountsSchema.parse(github ?? {})
   const remote = accounts.repository
@@ -113,21 +184,67 @@ export async function resolveDeployment(machine: Machine, github: unknown, probe
   if (!accounts.cli) throw new SetupError('agentCliUnset')
   let cli: string
   try { cli = executable(accounts.cli, path, workerBin(stateDir)) } catch (error) { throw new SetupError('agentCliMissing', { output: reason(error) }) }
-  const text = await probe([cli, 'api', 'user']).catch((error: unknown) => { throw new SetupError('agentCliSignedOut', { output: reason(error) }) })
+  let fallbackAuth: { token: string; source: 'env' | 'hosts_file' } | undefined
+  let probeEnv: Record<string, string> | undefined
+  let text: string
+  try {
+    text = await probe([cli, 'api', 'user'])
+  } catch (primaryError: unknown) {
+    const candidate = resolveGithubTokenFallback(hostEnv, stateDir)
+    if (!candidate) throw new SetupError('agentCliSignedOut', { output: reason(primaryError) })
+    try {
+      text = await probe([cli, 'api', 'user'], { GH_TOKEN: candidate.token })
+      fallbackAuth = candidate
+      probeEnv = { GH_TOKEN: candidate.token }
+    } catch (fallbackError: unknown) {
+      throw new SetupError('agentCliSignedOut', { output: reason(fallbackError) || reason(primaryError) })
+    }
+  }
   const agent = parsed(GithubUser, text)
   if (!agent) throw new SetupError('agentCliNoAccount')
   // Use the canonical repository name returned by GitHub so renamed repositories match incoming notifications.
-  const access = parsed(RepositoryAccess, await probe([cli, 'api', `repos/${remote}`, '--jq', '{name: .full_name, push: .permissions.push}']).catch((error: unknown) => {
+  const access = parsed(RepositoryAccess, await probe([cli, 'api', `repos/${remote}`, '--jq', '{name: .full_name, push: .permissions.push}'], probeEnv).catch((error: unknown) => {
     throw new SetupError('repositoryUnreadable', { account: agent.login, repository: remote, output: reason(error) })
   }))
   if (!access) throw new SetupError('repositoryUnreported', { repository: remote })
   const repository = access.name
   if (access.push !== true) throw new SetupError('repositoryReadOnly', { account: agent.login, repository })
-  return { ...machine, repository, github: { cli, login: agent.login, noreply: `${agent.id}+${agent.login}@users.noreply.github.com` } }
+  const githubIdentity = { cli, login: agent.login, noreply: `${agent.id}+${agent.login}@users.noreply.github.com` }
+  if (fallbackAuth) resolvedGithubAuth.set(githubIdentity, fallbackAuth)
+  return { ...machine, repository, github: githubIdentity }
 }
 
 const AuthStatus = z.object({ appId: z.string().regex(/^cli_[A-Za-z0-9]+$/), brand: z.enum(['feishu', 'lark']).default('feishu'), identities: z.object({ bot: z.object({ status: z.string() }) }) })
+const FeishuAuthError = z.object({
+  ok: z.literal(false),
+  error: z.object({
+    type: z.string().optional(),
+    subtype: z.string().optional(),
+    message: z.string().optional(),
+    hint: z.string().optional(),
+  }),
+})
 const BotInfo = z.object({ bot: z.object({ open_id: z.string().regex(/^ou_[A-Za-z0-9]+$/), app_name: z.string().default('') }) })
+
+/**
+ * 识别 `lark-cli auth status` 的结构化未配置/未绑定 JSON 响应（例如 `subtype: "not_configured"` 或缺少 `appId`/`appSecret`），
+ * 精准映射为 `feishuNotConfigured`，避免笼统归类为 `feishuCliFailed`。
+ */
+export function classifyFeishuAuthFailure(raw: string): SetupError | undefined {
+  const start = raw.indexOf('{')
+  if (start < 0) return undefined
+  const payload = parsed(FeishuAuthError, raw.slice(start))
+  if (!payload) return undefined
+  const { type, subtype, message, hint } = payload.error
+  const combined = `${message ?? ''} ${hint ?? ''}`
+  const isUnconfigured = subtype === 'not_configured'
+    || type === 'config'
+    || /\bnot[_\s-]?configured\b|\bnot bound\b|config bind|app_?id|app_?secret/i.test(combined)
+  if (!isUnconfigured) return undefined
+  const summary = [message, hint].filter(Boolean).join(' ').trim()
+  return new SetupError('feishuNotConfigured', summary ? { output: summary } : {})
+}
+
 /**
  * Verify that the configured Feishu CLI is authenticated as a bot and restricted to strict mode `bot`.
  * Workers invoke this CLI as `lark-cli`, so a CLI that also permits a user identity would let workers act as that user.
@@ -135,13 +252,21 @@ const BotInfo = z.object({ bot: z.object({ open_id: z.string().regex(/^ou_[A-Za-
 export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe: Probe, path = process.env.PATH ?? ''): Promise<FeishuBot | undefined> {
   const { cli: name } = FeishuBotSchema.parse(feishu ?? {})
   if (!name) return undefined
-  const fail = (error: unknown): never => { throw error instanceof SetupError ? error : new SetupError('feishuCliFailed', { output: reason(error) }) }
+  const fail = (error: unknown): never => {
+    if (error instanceof SetupError) throw error
+    const output = reason(error)
+    const classified = classifyFeishuAuthFailure(output)
+    if (classified) throw classified
+    throw new SetupError('feishuCliFailed', { output })
+  }
   let cli = ''
   try { cli = executable(name, path, workerBin(machine.stateDir)) } catch (error) { fail(error) }
   const run = (...args: string[]): Promise<string> => probe([cli, ...args], {
     LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1',
   }).catch(fail)
   const text = await run('auth', 'status')
+  const classified = classifyFeishuAuthFailure(text)
+  if (classified) throw classified
   const status = parsed(AuthStatus, text.slice(text.indexOf('{')))
   if (!status) return fail(new SetupError('feishuNoApp'))
   if (status.identities.bot.status !== 'ready') fail(new SetupError('feishuBotNotReady', { app: status.appId, status: status.identities.bot.status }))

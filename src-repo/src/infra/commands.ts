@@ -84,9 +84,16 @@ function membership(error: unknown): unknown {
 export class Commands {
   /**
    * @param resolved - returns the resolved deployment setup, or throws while setup is still pending.
-   * @param environment - variables overriding `process.env` for every command (such as isolated git settings).
+   * @param environment - variables (or live getter) overriding `process.env` for every command (such as isolated git settings).
    */
-  constructor(private readonly resolved: () => Deployment, private readonly environment: Record<string, string | undefined>, private readonly signal: AbortSignal) {}
+  constructor(
+    private readonly resolved: () => Deployment,
+    private readonly environment: Record<string, string | undefined> | (() => Record<string, string | undefined>),
+    private readonly signal: AbortSignal,
+  ) {}
+  private resolveEnv(): Record<string, string | undefined> {
+    return typeof this.environment === 'function' ? this.environment() : this.environment
+  }
   get deployment(): Deployment { return this.resolved() }
   get repository(): string { return this.deployment.repository }
   withSignal(signal?: AbortSignal): Commands { return signal ? new Commands(this.resolved, this.environment, AbortSignal.any([this.signal, signal])) : this }
@@ -94,7 +101,7 @@ export class Commands {
     try {
       const [actual, ...actualArgs] = command([program, ...args])
       const { stdout } = await exec(actual!, actualArgs, { cwd, signal: this.signal, timeout: TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024,
-        env: { ...process.env, ...this.environment, GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } })
+        env: { ...process.env, ...this.resolveEnv(), GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' } })
       return stdout
     } catch (error) { throw commandError(error, program) }
   }
@@ -110,7 +117,7 @@ export class Commands {
         signal: this.signal,
         timeout: timeoutMs,
         maxBuffer: 2 * 1024 * 1024,
-        env: { ...process.env, ...this.environment, GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' },
+        env: { ...process.env, ...this.resolveEnv(), GH_PROMPT_DISABLED: '1', LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' },
       })
       const output = [stdout, stderr].filter(Boolean).join('\n').trim().slice(0, 4000) || '(exit 0)'
       return { exitCode: 0, output }

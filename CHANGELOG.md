@@ -8,6 +8,24 @@
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-01
+
+`0.4.1` 聚焦真实接入与多通道运维诊断体验，修复 GitHub、OneBot（QQ / 微信 / 企业微信）与飞书三条连接链路中的关键痛点：
+
+### 核心修复与增强
+
+1. **GitHub 部署检查与运行时支持 `GH_TOKEN` / `GITHUB_TOKEN` 与只读 `hosts.yml` 等价凭证**
+   - 当原生 `gh api user` 因 `hosts.yml` 无法迁移写入（例如 Windows 下 `Access is denied`）或令牌缺少 `read:org` 导致 `gh auth login --with-token` 拒收而失败时，`resolveDeployment()` 自动按 `GH_TOKEN` → `GITHUB_TOKEN` → 只读解析 `hosts.yml` 回退并显式透传给探针（绕过宿主子进程默认剥离凭据环境变量的限制），且令牌仅保存于内存态 `WeakMap`，绝不进入可序列化的状态接口、面板或日志。
+   - `Commands` 与 `Setup` 支持按需动态注入解析到的等价 `GH_TOKEN`，既保证后续仓库轮询与回帖正常运作，又在原生 `gh` 配置已鉴权时继续剥离个人环境变量。
+
+2. **OneBot（QQ / 微信 / 企业微信）新增「入站健康」检查，杜绝“能发不能收”假绿**
+   - `src/sources/qq.ts` 与 `src/kv.ts` 持久记录群聊/私聊真实消息入站水位（`lastIncomingAt`、`lastGroupAt`、`lastPrivateAt`）及正向 WebSocket 事件通道状态。
+   - `POST /orchestrator/api/sources/:id/probe` 与 `GET /orchestrator/api/self-inspect` 在 `get_login_info` 之外新增 `inbound` 健康检测（含轻量 `/get_status` 检查、私聊未配正向 WS 检测与群/私聊入站停滞识别），明确提示“能发可能不能收”与最近入站时间。
+
+3. **飞书 `lark-cli` 未绑定/缺 `appId` 与 `appSecret` 精准诊断**
+   - `resolveFeishuBot()` 新增结构化 JSON 错误识别：当 `lark-cli auth status` 返回 `subtype: "not_configured"` 或提示未绑定应用时，映射为专用错误码 `feishuNotConfigured`（不再笼统报“机器人的 lark-cli 不可用”），明确指出缺少 `appId` / `appSecret` 并指引执行 `lark-cli config bind` 或 `lark-cli auth login --as bot`。
+   - 向导步骤状态（`setupStepStatus`）单独将飞书「创建应用获取 App ID / App Secret」步骤标为待补齐（`needs_input`），与已安装的 CLI 路径清晰区分。
+
 ## [0.4.0] - 2026-11-27
 
 `0.4.0` 为综合加固与全链路升级正式版，包含 `0.4.0-rc.1` 全部工程修复及项目首页/官网文档的全面焕新：

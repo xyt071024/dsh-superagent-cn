@@ -14,11 +14,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.0-10b981?style=flat-square" alt="Release v0.4.0"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.1-10b981?style=flat-square" alt="Release v0.4.1"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
-  <img src="https://img.shields.io/badge/Linux%20CI-1393%20Passed%20%7C%200%20Failed-2ea44f?style=flat-square" alt="Linux CI Tests">
+  <img src="https://img.shields.io/badge/Linux%20CI-1399%20Passed%20%7C%200%20Failed-2ea44f?style=flat-square" alt="Linux CI Tests">
 </p>
 
 Super Agent はコミュニティが保守する DeepSeek Harness（DSH）プラグインです。ワークスペースのチャット、外部メッセージ、バックグラウンドチケットを接続します。メイン会話からプロジェクトのタスクを指示し、並列化できる作業を複数の独立した会話で進め、メイン会話で進捗・テスト結果・レビュー結果を確認できます。
@@ -47,7 +47,7 @@ Super Agent はコミュニティが保守する DeepSeek Harness（DSH）プラ
 - **分担と協調。** コーディネーターが作業項目、依存関係、担当者をローカル SQLite に永続記録します。各メンバーは独立したコンテキストを持ち、直接連絡、分割可能項目の公開、他メンバーの空き項目の引き受け、元担当者への提出を行えます。
 - **検証とレビュー。** コード作業項目は当該納品バージョンに対応する制御テスト結果が必須です（結果欠落・虚偽合格・期限切れ・コード項目の手動検収をすべて拒否）。ドキュメント・調査項目は手動検収の根拠を記録できます。独立レビュー有効時は作成者の自己承認を禁止し、最大 3 ラウンドの差し戻し修正に対応します。
 - **コンテキストリレー。** メイン・チケットワーカー・サブエージェント・分担セッションのすべてで設定しきい値（既定 **60%**）到達時に要約を抽出し新世代セッション（`r1 → r2 → r3`）へ無損失で引き継ぎます。旧ウィンドウへの追記も最新世代へ自動転送されます。
-- **外部返信と障害復旧。** 送信トレイ（Outbox）が待機中・送信済み・破棄の受領状態を永続化します。確認が必要な下書きはユーザー承認まで外発せず、一時停止やオフライン中は待機状態を維持し、復旧後は同一キーで 1 回のみ送信して実受領結果で完了更新します。`v0.4.0` では PID 認識型ディレクトリロックを導入し、稼働中インスタンスのロックを守りつつ Windows 強制終了後の即時再起動でも孤立ロックを安全に回収します。
+- **外部返信と障害復旧。** 送信トレイ（Outbox）が待機中・送信済み・破棄の受領状態を永続化します。確認が必要な下書きはユーザー承認まで外発せず、一時停止やオフライン中は待機状態を維持し、復旧後は同一キーで 1 回のみ送信して実受領結果で完了更新します。`v0.4.1` では PID 認識型ディレクトリロックを導入し、稼働中インスタンスのロックを守りつつ Windows 強制終了後の即時再起動でも孤立ロックを安全に回収します。
 
 <p align="center">
   <img src="assets/context-relay-engine.jpg" alt="60% コンテキストリレーエンジン" width="880">
@@ -81,21 +81,21 @@ irm https://xyt071024.github.io/dsh-superagent-cn/install.ps1 | iex
 curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 ```
 
-### 方法 2：Node.js・DSH 同梱バンドル版 / プラグイン単体（[v0.4.0 リリース](https://github.com/xyt071024/dsh-superagent-cn/releases/latest)）
+### 方法 2：Node.js・DSH 同梱バンドル版 / プラグイン単体（[v0.4.1 リリース](https://github.com/xyt071024/dsh-superagent-cn/releases/latest)）
 
 | 対象環境 | 配布ファイル | 起動・導入方法 |
 |---|---|---|
-| **Windows x64**（Node＋DSH 同梱） | `Super-Agent-Bundled-Windows-x64-v0.4.0.zip` | 解凍して `start.cmd` を実行 |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.0.zip` | 解凍して `./start.sh` を実行 |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.0.zip` | 解凍して `./start.sh` を実行 |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.0.zip` | 解凍して `./start.sh` を実行 |
-| **既存 DSH 環境向け単体プラグイン** | `Super-Agent-Plugin-v0.4.0.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.0.tgz` |
+| **Windows x64**（Node＋DSH 同梱） | `Super-Agent-Bundled-Windows-x64-v0.4.1.zip` | 解凍して `start.cmd` を実行 |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.1.zip` | 解凍して `./start.sh` を実行 |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.1.zip` | 解凍して `./start.sh` を実行 |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.1.zip` | 解凍して `./start.sh` を実行 |
+| **既存 DSH 環境向け単体プラグイン** | `Super-Agent-Plugin-v0.4.1.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.1.tgz` |
 
 ---
 
-## v0.4.0 検証状況と適用範囲
+## v0.4.1 検証状況と適用範囲
 
-- **自動テスト・クロスプラットフォーム CI**：Windows ローカル Vitest（80 ファイル）`1,380 passed | 0 failed | 15 skipped`、Linux CI Vitest（80 ファイル）`1,393 passed | 0 failed | 2 skipped`、独立検収スイート（第 41〜50 号）`37/37 passed`、厳格モード `windows-bundle` `2/2 (0 skipped)`、プリフライト検査 5 成果物 **0 件検出**。
+- **自動テスト・クロスプラットフォーム CI**：Windows ローカル Vitest（81 ファイル）`1,386 passed | 0 failed | 15 skipped`、Linux CI Vitest（81 ファイル）`1,399 passed | 0 failed | 2 skipped`、独立検収スイート（第 41〜50 号）`37/37 passed`、厳格モード `windows-bundle` `2/2 (0 skipped)`、プリフライト検査 5 成果物 **0 件検出**。
 - **Windows 分離実パッケージ検証**：新規導入・修復・無損失アップグレード・HTTP 200・稼働中ロック保護（`ELOCKED`）・強制終了後 **0s / 5s / 35s / 60s** 再起動復旧を確認済み。
 - **未検証範囲**：商用 API キーでの実スループット、外部実アカウントでの実送受信、Linux / macOS 実機デスクトップ起動・ロールバック、クラウド常時継続、月跨ぎ長期記憶、自律外部ウォッチドッグは本版の保証対象外です。
 

@@ -136,7 +136,7 @@ export class Runtime extends Service implements SourceHost {
       this.masterCurrent = masterId
       this.masterPrevious = store.get(KV.runtime.masterPrevious) ?? []
       store.set(KV.runtime.masterId, masterId)
-      const commands = this.commands = new Commands(() => setup.deployment, setup.commandEnvironment, this.lifetime)
+      const commands = this.commands = new Commands(() => setup.deployment, () => setup.commandEnvironment, this.lifetime)
       const board = this.board
       const effects = this.effects = new Effects(store, board)
       const sources = this.sources = new SourceRegistry(() => store.settings(), board, kind => {

@@ -1,4 +1,4 @@
-# 安装 Super Agent（v0.4.0）
+# 安装 Super Agent（v0.4.1）
 
 三种装法，按你的环境选择。
 
@@ -28,10 +28,10 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 | 系统 | 下载 |
 |---|---|
-| **Windows x64** | [Super-Agent-Bundled-Windows-x64-v0.4.0.zip](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Bundled-Windows-x64-v0.4.0.zip) |
-| **macOS Apple Silicon**（M1/M2/M3/M4） | [Super-Agent-Bundled-macOS-arm64-v0.4.0.zip](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Bundled-macOS-arm64-v0.4.0.zip) |
-| **macOS Intel** | [Super-Agent-Bundled-macOS-x64-v0.4.0.zip](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Bundled-macOS-x64-v0.4.0.zip) |
-| **Linux x64** | [Super-Agent-Bundled-Linux-x64-v0.4.0.zip](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Bundled-Linux-x64-v0.4.0.zip) |
+| **Windows x64** | [Super-Agent-Bundled-Windows-x64-v0.4.1.zip](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Bundled-Windows-x64-v0.4.1.zip) |
+| **macOS Apple Silicon**（M1/M2/M3/M4） | [Super-Agent-Bundled-macOS-arm64-v0.4.1.zip](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Bundled-macOS-arm64-v0.4.1.zip) |
+| **macOS Intel** | [Super-Agent-Bundled-macOS-x64-v0.4.1.zip](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Bundled-macOS-x64-v0.4.1.zip) |
+| **Linux x64** | [Super-Agent-Bundled-Linux-x64-v0.4.1.zip](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Bundled-Linux-x64-v0.4.1.zip) |
 
 ### 步骤
 
@@ -40,23 +40,23 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 3. **自动初始化**：把 profile 装到 `~/.dsh/profiles/superagent`，选一个空闲端口（3082–3182）并启动面板。
 4. **打开面板**：访问终端打印的本地地址（形如 `http://127.0.0.1:3087`）。
 
-> **无损升级与崩溃恢复**：如果已有旧版 profile，启动脚本会自动备份并无损升级 `dsh-superagent` 插件，保留原有的 `cordis.patch.yml` 及其他插件。`v0.4.0` 新增 PID 感知状态目录锁：运行中的实例绝不会被误抢锁，Windows 异常强杀后无需等待 30 秒即可立即安全重启。
+> **无损升级与崩溃恢复**：如果已有旧版 profile，启动脚本会自动备份并无损升级 `dsh-superagent` 插件，保留原有的 `cordis.patch.yml` 及其他插件。`v0.4.1` 新增 PID 感知状态目录锁：运行中的实例绝不会被误抢锁，Windows 异常强杀后无需等待 30 秒即可立即安全重启。
 
 ---
 
 ## 方式三：独立插件包（已装 DSH）
 
 ```bash
-dsh plugin add ./Super-Agent-Plugin-v0.4.0.tgz
+dsh plugin add ./Super-Agent-Plugin-v0.4.1.tgz
 ```
 
 或指定 profile：
 
 ```bash
-dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.0.tgz
+dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.1.tgz
 ```
 
-下载：[Super-Agent-Plugin-v0.4.0.tgz](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Plugin-v0.4.0.tgz)
+下载：[Super-Agent-Plugin-v0.4.1.tgz](https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Plugin-v0.4.1.tgz)
 
 > 插件需要 Node.js 22.19+（或 24+）与已安装的 DSH（0.2.2+）。
 
@@ -75,7 +75,7 @@ dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.0.tgz
 
 - **自动分工与独立复查默认关闭**：需在设置页按需启用（拆分多人协作会增加 token 消耗）。
 - **外部渠道与真实模型吞吐**：已通过协议测试、错误映射与多轮回归验证；七条外部渠道的真实账号收发与真实商业模型 API Key 下的吞吐请按你的环境实测。
-- **macOS / Linux 真机桌面运行**：已通过 Linux CI 全量测试（1,393 通过）、ZIP 权限位、原生模块与引导脚本校验，尚未在物理 macOS / Linux 真机双击实跑。
+- **macOS / Linux 真机桌面运行**：已通过 Linux CI 全量测试（1,399 通过）、ZIP 权限位、原生模块与引导脚本校验，尚未在物理 macOS / Linux 真机双击实跑。
 
 ---
 

@@ -1,7 +1,7 @@
 /** Probes repository and account CLIs, configures the worker execution environment and command shims, and tracks setup readiness. */
 import type { Context } from '@deepseek-ai/cordis'
 import { UserError } from '../core/index.ts'
-import { SETUP_FIELDS, resolveDeployment, resolveFeishuBot, resolveMail, resolveOneBot, workerProbe,
+import { SETUP_FIELDS, githubAuthEnvironment, resolveDeployment, resolveFeishuBot, resolveMail, resolveOneBot, workerProbe,
   type Deployment, type Machine } from '../deployment.ts'
 import { agentVariables, applyEnvironment, verifyEnvironment, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
 import type { Settings, SettingsBlock } from '../policy.ts'
@@ -30,13 +30,19 @@ export class Setup {
   private readonly path: string
   /** Environment variables pointing agent subprocesses at the isolated git config and command shims. */
   private readonly variables: Record<string, string | undefined>
+  /** 启动瞬间捕获的宿主环境变量快照（用于在隔离清理前保留 GH_TOKEN 等等价凭证回退）。 */
+  private readonly hostEnv: Record<string, string | undefined>
   private restoreEnvironment?: () => void
   constructor(private readonly host: SetupHost) {
     this.path = withoutDirectory(process.env.PATH ?? '', workerBin(host.machine.stateDir))
     this.variables = agentVariables(host.machine.stateDir)
+    this.hostEnv = { ...process.env }
   }
   /** Host command environment with agent git variables applied and the worker shim directory excluded from PATH. */
-  get commandEnvironment(): Record<string, string | undefined> { return { ...this.variables, PATH: this.path } }
+  get commandEnvironment(): Record<string, string | undefined> {
+    const githubAuth = githubAuthEnvironment(this.resolved)
+    return { ...this.variables, ...(githubAuth ?? {}), PATH: this.path }
+  }
   get deployment(): Deployment {
     if (!this.resolved) throw new Error(`dsh-superagent is waiting for setup: ${this.problem?.detail ?? 'setup has not run'}`)
     return this.resolved
@@ -77,7 +83,7 @@ export class Setup {
     const check = block === 'source:feishu' ? resolveFeishuBot(machine, settings.sources.feishu?.config, this.probe())
       : named === 'qq' || named === 'wechat' || named === 'wecom' ? resolveOneBot(instance(named, named))
         : named === 'mail' ? resolveMail(instance('mail', 'mail'))
-          : resolveDeployment(machine, settings.sources.github?.config, this.probe())
+          : resolveDeployment(machine, settings.sources.github?.config, this.probe(), this.path, this.currentHostEnv())
     await check.catch((error: unknown) => { if (!(error instanceof SetupError) || error.place === named) throw error })
   }
   async blockCommands(blocked: readonly string[]): Promise<void> {
@@ -89,10 +95,13 @@ export class Setup {
     const { context, machine, lifetime } = this.host
     return workerProbe(context.subprocess, machine.stateDir, machine.stateDir, lifetime)
   }
+  private currentHostEnv(): Record<string, string | undefined> {
+    return { ...this.hostEnv, ...process.env, GH_TOKEN: process.env.GH_TOKEN ?? this.hostEnv.GH_TOKEN, GITHUB_TOKEN: process.env.GITHUB_TOKEN ?? this.hostEnv.GITHUB_TOKEN }
+  }
   private async resolve(settings: Settings): Promise<Deployment> {
     const { context, machine, lifetime } = this.host
     const probe = this.probe()
-    const deployment = await resolveDeployment(machine, settings.sources.github?.config, probe)
+    const deployment = await resolveDeployment(machine, settings.sources.github?.config, probe, this.path, this.currentHostEnv())
     const feishu = await resolveFeishuBot(machine, settings.sources.feishu?.config, probe).catch((error: unknown) => {
       if (!(error instanceof SetupError)) throw error
       this.feishuProblem = error.problem
@@ -105,7 +114,8 @@ export class Setup {
       throw new SetupError('environmentFailed', { output: error instanceof Error ? error.message : String(error) })
     }
     await writeEnvironment(resolved, settings.executor.blockedCommands).catch(machineProblem)
-    this.restoreEnvironment = applyEnvironment(this.variables, machine.stateDir, this.path)
+    const githubAuth = githubAuthEnvironment(resolved)
+    this.restoreEnvironment = applyEnvironment({ ...this.variables, ...(githubAuth ?? {}) }, machine.stateDir, this.path)
     await verifyEnvironment(resolved, context.subprocess, lifetime).catch((error: unknown) => {
       this.restore()
       machineProblem(error)

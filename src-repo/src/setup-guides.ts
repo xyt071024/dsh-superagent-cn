@@ -133,9 +133,9 @@ const feishu: SourceSetup = {
     },
     {
       key: 'cli',
-      title: { zh: '装 lark-cli，并用这个应用的凭证登录机器人身份', en: 'Install lark-cli and sign in as the bot with that app\'s credentials' },
-      where: { zh: 'lark-cli auth login --as bot（要用独立配置，不要和你自己的账号混用）',
-        en: 'lark-cli auth login --as bot — with its own config, not mixed with your own account' },
+      title: { zh: '装 lark-cli，并用这个应用的凭证绑定机器人身份', en: 'Install lark-cli and bind the bot identity with that app\'s credentials' },
+      where: { zh: '运行 lark-cli config bind 或 lark-cli auth login --as bot 填入 App ID / App Secret（要用独立配置，不要与个人账号混用）',
+        en: 'Run `lark-cli config bind` or `lark-cli auth login --as bot` with App ID / App Secret (using a dedicated bot-only config)' },
       done: { zh: 'lark-cli auth status 显示 bot 身份 ready，且 strict-mode 是 bot',
         en: 'lark-cli auth status reports the bot identity ready, with strict-mode bot' },
     },
@@ -169,10 +169,10 @@ const github: SourceSetup = {
     },
     {
       key: 'login',
-      title: { zh: '用一个专用账号登录 gh（不要用你自己的主账号）', en: 'Sign gh in as a dedicated account — not your own main one' },
-      where: { zh: 'gh auth login，然后在下面的「智能体 GitHub CLI」里填它的路径',
-        en: 'gh auth login, then put its path in Agent GitHub CLI below' },
-      done: { zh: 'gh auth status 显示已登录，且账号就是你想要的那个', en: 'gh auth status shows signed in, on the account you meant' },
+      title: { zh: '用一个专用账号登录 gh（或通过 GH_TOKEN 提供等价凭证）', en: 'Sign gh in as a dedicated account (or provide GH_TOKEN as an equivalent credential)' },
+      where: { zh: '执行 gh auth login 并在「智能体 GitHub CLI」填路径；若 Windows 下 gh 无法写 hosts.yml 或令牌缺 read:org，可直接通过 GH_TOKEN 环境变量或只读 hosts.yml 提供等价凭证',
+        en: 'Run gh auth login and set Agent GitHub CLI below; if gh cannot write hosts.yml on Windows or the token lacks read:org, provide GH_TOKEN / GITHUB_TOKEN or a readable hosts.yml as an equivalent credential' },
+      done: { zh: 'gh auth status 或带 GH_TOKEN 的 gh api user 返回目标账号', en: 'gh auth status or gh api user with GH_TOKEN returns the target account' },
       manual: true,
     },
     {

@@ -347,6 +347,81 @@ async function watch(ctx: SourceContext, source: string, signal: AbortSignal): P
   for (const controller of ids.values()) controller.abort()
 }
 
+/** OneBot 入站健康观测记录结构（与 `KV.qq.inbound` 保持一致）。 */
+export interface OneBotInboundRecord {
+  startedAt?: string
+  lastIncomingAt?: string
+  lastGroupAt?: string
+  lastPrivateAt?: string
+  wsConnectedAt?: string
+  wsError?: string
+}
+
+/** OneBot 入站健康判定结果，用于区分网关在线与实际入站是否停滞（能发不能收）。 */
+export interface OneBotInboundAssessment {
+  state: 'ok' | 'stale' | 'missing' | 'failed' | 'unobserved'
+  reason?: 'wsError' | 'privateEventEndpointUnset' | 'inboundStale' | 'privateInboundStale' | 'neverReceived' | 'awaitingFirstMessage'
+  lastIncomingAt?: string
+  lastGroupAt?: string
+  lastPrivateAt?: string
+}
+
+const DEFAULT_INBOUND_STALE_MS = 24 * 3_600_000
+const DEFAULT_INBOUND_GRACE_MS = 10 * 60_000
+
+function newestIso(...values: Array<string | undefined>): string | undefined {
+  let best: string | undefined
+  let bestMs = Number.NEGATIVE_INFINITY
+  for (const value of values) {
+    if (!value) continue
+    const ms = Date.parse(value)
+    if (Number.isFinite(ms) && ms > bestMs) { bestMs = ms; best = value }
+  }
+  return best
+}
+
+/**
+ * 结合入站时间戳、正向 WebSocket 状态与配置评估 OneBot（QQ / 微信 / 企业微信）入站健康度。
+ * 解决“仅检查 get_login_info 通过，但客户端或桥接不上报消息导致能发不能收”的盲区。
+ */
+export function assessOneBotInbound(
+  config: Partial<Pick<QqConfig, 'privateMessages' | 'eventEndpoint'>>,
+  inbound: OneBotInboundRecord | undefined,
+  statsLastAt?: string,
+  nowMs = Date.now(),
+  staleMs = DEFAULT_INBOUND_STALE_MS,
+): OneBotInboundAssessment {
+  const lastGroupAt = inbound?.lastGroupAt
+  const lastPrivateAt = inbound?.lastPrivateAt
+  const lastIncomingAt = newestIso(inbound?.lastIncomingAt, lastGroupAt, lastPrivateAt, statsLastAt)
+  const meta = {
+    ...(lastIncomingAt ? { lastIncomingAt } : {}),
+    ...(lastGroupAt ? { lastGroupAt } : {}),
+    ...(lastPrivateAt ? { lastPrivateAt } : {}),
+  }
+  if (inbound?.wsError) return { state: 'failed', reason: 'wsError', ...meta }
+  const wantsPrivate = config.privateMessages !== false
+  const hasEventWs = typeof config.eventEndpoint === 'string' && config.eventEndpoint.trim().length > 0
+  if (wantsPrivate && !hasEventWs) {
+    // 若仅有群轮询且群近期有入站，仍提示私聊入站停滞/未配事件地址；否则直接标明缺正向 WS。
+    const groupFresh = lastGroupAt && Number.isFinite(Date.parse(lastGroupAt)) && (nowMs - Date.parse(lastGroupAt)) <= staleMs
+    return { state: groupFresh ? 'stale' : 'missing', reason: 'privateEventEndpointUnset', ...meta }
+  }
+  if (lastIncomingAt) {
+    const age = nowMs - Date.parse(lastIncomingAt)
+    if (age > staleMs) return { state: 'stale', reason: 'inboundStale', ...meta }
+    // 私聊与群聊分别检查：例如群消息仍在动但私聊 hook 失效（status=-1），lastPrivateAt 会先停滞。
+    if (wantsPrivate && hasEventWs && lastPrivateAt && (nowMs - Date.parse(lastPrivateAt)) > staleMs) {
+      return { state: 'stale', reason: 'privateInboundStale', ...meta }
+    }
+    return { state: 'ok', ...meta }
+  }
+  if (inbound?.startedAt && Number.isFinite(Date.parse(inbound.startedAt)) && (nowMs - Date.parse(inbound.startedAt)) > DEFAULT_INBOUND_GRACE_MS) {
+    return { state: 'stale', reason: 'neverReceived', ...meta }
+  }
+  return { state: 'unobserved', reason: 'awaitingFirstMessage', ...meta }
+}
+
 /** Polls one instance until its controller aborts. */
 export async function poll(ctx: SourceContext, source: string, instanceId: string, signal: AbortSignal): Promise<void> {
   let failures = 0
@@ -357,6 +432,27 @@ export async function poll(ctx: SourceContext, source: string, instanceId: strin
   let overflow = false
   let pending = Promise.resolve()
   const identity = (config: QqConfig) => JSON.stringify([config.endpoint, config.eventEndpoint, config.token])
+  const patchInbound = (patch: Partial<OneBotInboundRecord>) => {
+    try {
+      const prev = ctx.state.get(KV.qq.inbound(instanceId)) ?? {}
+      const next: OneBotInboundRecord = { ...prev, ...patch }
+      if (patch.wsError === undefined && 'wsError' in patch) delete next.wsError
+      ctx.state.set(KV.qq.inbound(instanceId), next)
+    } catch { /* 状态写入失败不应中断消息轮询主循环。 */ }
+  }
+  const existingInbound = ctx.state.get(KV.qq.inbound(instanceId))
+  if (!existingInbound?.startedAt) patchInbound({ startedAt: new Date().toISOString() })
+  const recordInbound = (message: OneBotMessage) => {
+    const stamp = atIso(message)
+    const prev = ctx.state.get(KV.qq.inbound(instanceId)) ?? {}
+    const isGroup = Boolean(groupOf(message))
+    patchInbound({
+      lastIncomingAt: newestIso(prev.lastIncomingAt, stamp) ?? stamp,
+      ...(isGroup
+        ? { lastGroupAt: newestIso(prev.lastGroupAt, stamp) ?? stamp }
+        : { lastPrivateAt: newestIso(prev.lastPrivateAt, stamp) ?? stamp }),
+    })
+  }
   const drain = (expectedKey: string, expectedSelf: string) => {
     pending = pending.then(async () => {
       while (!signal.aborted) {
@@ -388,6 +484,8 @@ export async function poll(ctx: SourceContext, source: string, instanceId: strin
     if (signal.aborted || !config || identity(config) !== expectedKey || self !== expectedSelf) return pending
     const stamp = id(message.message_id)
     if (!stamp) return pending
+    // 即使消息已在旧版升级后的 seen 中，也按其真实时间戳刷新入站水位，确保能立即识别历史停滞。
+    recordInbound(message)
     const seen = new Set<string>(ctx.state.get(KV.qq.seen(instanceId)) ?? [])
     if (seen.has(stamp) || seen.has(`${expectedSelf}:${stamp}`)) return pending
     const queue = ctx.state.get(KV.qq.pending(instanceId)) ?? []
@@ -400,6 +498,7 @@ export async function poll(ctx: SourceContext, source: string, instanceId: strin
     }
     try {
       ctx.state.set(KV.qq.pending(instanceId), [...queue, { account: expectedSelf, message }])
+      recordInbound(message)
     } catch {
       overflow = true
       socket?.terminate(); socket = undefined
@@ -445,7 +544,13 @@ export async function poll(ctx: SourceContext, source: string, instanceId: strin
         const current = new WebSocket(config.eventEndpoint, { headers: config.token ? { Authorization: `Bearer ${config.token}` } : {}, maxPayload: 64 * 1024, handshakeTimeout: 20_000 })
         socket = current
         const connectedSelf = self
-        current.on('error', () => { if (!signal.aborted && socket === current) ctx.report(instanceId, { state: 'error', detail: 'OneBot event connection failed; events may be missed while disconnected' }) })
+        current.on('open', () => { if (!signal.aborted && socket === current) patchInbound({ wsConnectedAt: new Date().toISOString(), wsError: undefined }) })
+        current.on('error', () => {
+          if (!signal.aborted && socket === current) {
+            patchInbound({ wsError: 'OneBot event connection failed' })
+            ctx.report(instanceId, { state: 'error', detail: 'OneBot event connection failed; events may be missed while disconnected' })
+          }
+        })
         current.on('message', bytes => {
           try {
             const raw: unknown = JSON.parse(bytes.toString())

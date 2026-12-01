@@ -160,7 +160,19 @@ function SourceRow({ source }: { source: SourceStatusRow }) {
       {source.enabled && <div className="dt-row-meta"><button type="button" className="dt-textlink" disabled={check.busy}
         onClick={() => { void check.run() }}>{t('sourceProbeRun')}</button>
         {probe && (probe.checks.length ? probe.checks.map(item => <span key={item.name}>
-          {item.name.toUpperCase()}: {t(({ ok: 'sourceProbeOk', missing: 'sourceProbeMissing', failed: 'sourceProbeFailed', unsafe: 'sourceProbeUnsafe', unsupported: 'sourceProbeUnsupported', auth_failed: 'sourceProbeAuthFailed', unreachable: 'sourceProbeUnreachable', tls_failed: 'sourceProbeTlsFailed' } as const)[item.state])}
+          {item.name === 'inbound' ? t('sourceProbeInboundLabel') : item.name.toUpperCase()}: {t(({
+            ok: 'sourceProbeOk',
+            missing: 'sourceProbeMissing',
+            failed: 'sourceProbeFailed',
+            unsafe: 'sourceProbeUnsafe',
+            unsupported: 'sourceProbeUnsupported',
+            auth_failed: 'sourceProbeAuthFailed',
+            unreachable: 'sourceProbeUnreachable',
+            tls_failed: 'sourceProbeTlsFailed',
+            stale: 'sourceProbeStale',
+            unobserved: 'sourceProbeUnobserved',
+          } as const)[item.state])}
+          {item.lastIncomingAt ? ` (${t('sourceLatestLabel')} ${when(item.lastIncomingAt, t('lang'))})` : ''}
         </span>) : <span>{t('sourceProbeUnsupported')}</span>)}
       </div>}
       {source.filtered.length > 0 && <DisclosureRow icon={<Icon name="filter" />} title={t('sourceFilteredTitle')} open={filteredOpen}

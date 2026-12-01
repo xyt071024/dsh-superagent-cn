@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>インストールと無損失アップグレード · Super Agent v0.4.0</title>
+<title>インストールと無損失アップグレード · Super Agent v0.4.1</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
@@ -13,14 +13,14 @@
     <div class="brand">
       <span class="logo">◆</span>
       <span class="brand-name">Super Agent</span>
-      <span class="brand-sub">v0.4.0 · for DeepSeek Harness</span>
+      <span class="brand-sub">v0.4.1 · for DeepSeek Harness</span>
     </div>
     <nav class="lang-switch" aria-label="Language"><details class="lang-menu"><summary>日本語</summary><div class="lang-list"><a href="../install.html" data-lang="zh">中文</a><a href="../en/install.html" data-lang="en">English</a></div></details></nav>
   </div>
 </header>
 
 <main class="doc">
-<h1>インストールと無損失アップグレード（v0.4.0）</h1>
+<h1>インストールと無損失アップグレード（v0.4.1）</h1>
 
 <p>3 通りの導入方法があります。環境に合わせて選んでください。</p>
 
@@ -42,11 +42,11 @@
 
 <p>Node も DSH も事前インストール不要です。お使いのシステム用パッケージをダウンロードし、解凍して起動スクリプトを実行します。</p>
 
-<table><thead><tr><th>システム</th><th>ダウンロード（v0.4.0）</th></tr></thead><tbody>
-<tr><td><strong>Windows x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Bundled-Windows-x64-v0.4.0.zip">Super-Agent-Bundled-Windows-x64-v0.4.0.zip</a> · 約 195 MB</td></tr>
-<tr><td><strong>macOS Apple Silicon</strong><br>(M1/M2/M3/M4)</td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Bundled-macOS-arm64-v0.4.0.zip">Super-Agent-Bundled-macOS-arm64-v0.4.0.zip</a> · 約 194 MB</td></tr>
-<tr><td><strong>macOS Intel</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Bundled-macOS-x64-v0.4.0.zip">Super-Agent-Bundled-macOS-x64-v0.4.0.zip</a> · 約 193 MB</td></tr>
-<tr><td><strong>Linux x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Bundled-Linux-x64-v0.4.0.zip">Super-Agent-Bundled-Linux-x64-v0.4.0.zip</a> · 約 202 MB</td></tr>
+<table><thead><tr><th>システム</th><th>ダウンロード（v0.4.1）</th></tr></thead><tbody>
+<tr><td><strong>Windows x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Bundled-Windows-x64-v0.4.1.zip">Super-Agent-Bundled-Windows-x64-v0.4.1.zip</a> · 約 195 MB</td></tr>
+<tr><td><strong>macOS Apple Silicon</strong><br>(M1/M2/M3/M4)</td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Bundled-macOS-arm64-v0.4.1.zip">Super-Agent-Bundled-macOS-arm64-v0.4.1.zip</a> · 約 194 MB</td></tr>
+<tr><td><strong>macOS Intel</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Bundled-macOS-x64-v0.4.1.zip">Super-Agent-Bundled-macOS-x64-v0.4.1.zip</a> · 約 193 MB</td></tr>
+<tr><td><strong>Linux x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Bundled-Linux-x64-v0.4.1.zip">Super-Agent-Bundled-Linux-x64-v0.4.1.zip</a> · 約 202 MB</td></tr>
 </tbody></table>
 
 <h3>手順</h3>
@@ -73,7 +73,7 @@
 </ol>
 
 <div class="callout">
-<p><strong>無損失アップグレード＆強制終了復旧：</strong>プロファイルが既に存在する場合、起動スクリプトが自動でバックアップを取り、既存の <code>cordis.patch.yml</code> と他プラグインを保持したまま <code>dsh-superagent</code> をアップグレードします。<code>v0.4.0</code> の PID 認識ロックは稼働中インスタンスを保護しつつ、Windows 強制終了後 0 秒で安全に再起動できます。</p>
+<p><strong>無損失アップグレード＆強制終了復旧：</strong>プロファイルが既に存在する場合、起動スクリプトが自動でバックアップを取り、既存の <code>cordis.patch.yml</code> と他プラグインを保持したまま <code>dsh-superagent</code> をアップグレードします。<code>v0.4.1</code> の PID 認識ロックは稼働中インスタンスを保護しつつ、Windows 強制終了後 0 秒で安全に再起動できます。</p>
 </div>
 
 <hr>
@@ -82,13 +82,13 @@
 
 <p>DSH が既にインストール済みでオフライン導入したい場合：</p>
 
-<pre><code>dsh plugin add ./Super-Agent-Plugin-v0.4.0.tgz</code></pre>
+<pre><code>dsh plugin add ./Super-Agent-Plugin-v0.4.1.tgz</code></pre>
 
 <p>プロファイルを指定する場合：</p>
 
-<pre><code>dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.0.tgz</code></pre>
+<pre><code>dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.1.tgz</code></pre>
 
-<p>ダウンロード：<a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.0/Super-Agent-Plugin-v0.4.0.tgz">Super-Agent-Plugin-v0.4.0.tgz</a> · 約 0.4 MB</p>
+<p>ダウンロード：<a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.1/Super-Agent-Plugin-v0.4.1.tgz">Super-Agent-Plugin-v0.4.1.tgz</a> · 約 0.4 MB</p>
 
 <p class="muted">Node.js 22.19+（または 24+）と DSH 0.2.2+ が必要です。</p>
 
@@ -116,7 +116,7 @@
 
 <p><strong>外部チャネルと商用モデル実測：</strong> プロトコル動作と回帰テストは検証済みですが、実アカウントでの送受信や商用モデル実スループットは利用環境でご確認ください。</p>
 
-<p><strong>macOS / Linux 実機デスクトップ：</strong> Linux CI で 1,393 件の自動テストおよび ZIP 権限・ネイティブ構成を検証済みですが、物理実機でのダブルクリック起動は未実施です。</p>
+<p><strong>macOS / Linux 実機デスクトップ：</strong> Linux CI で 1,399 件の自動テストおよび ZIP 権限・ネイティブ構成を検証済みですが、物理実機でのダブルクリック起動は未実施です。</p>
 
 <hr>
 
@@ -145,7 +145,7 @@
 </main>
 
 <footer>
-  <p><a href="index.html" style="color:inherit">ホーム</a> · Super Agent v0.4.0 · MIT License</p>
+  <p><a href="index.html" style="color:inherit">ホーム</a> · Super Agent v0.4.1 · MIT License</p>
 </footer>
 
 </body>
