@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.1-10b981?style=flat-square" alt="Release v0.4.1"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.2-10b981?style=flat-square" alt="Release v0.4.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -47,7 +47,7 @@ Super Agent 是一个由社区维护的 DeepSeek Harness（DSH）插件。它把
 - **分配与协作。** 协调器在本地 SQLite 中持久记录工作项、依赖和负责人。成员拥有各自的上下文，可以定向沟通、发布可拆分工作、领取其他成员开放的工作项，并向原负责人提交结果。进展、接手轨迹和阻塞原因保留在任务记录里。
 - **验收与复查。** 代码工作项强制要求对应本次交付版本的受控测试凭据（拦截缺结果、伪报通过、结果过期与代码项走人工验收）；文档和调研工作可以记录人工验收依据。启用独立复查后，作者不可自审，审查意见可触发最多 3 轮返工。
 - **上下文接力。** 长任务支持在主会话、工单会话、子代理与独立分工对话中按设定阈值压缩上下文并接续新一代会话（`r1 → r2 → r3`），默认阈值为 **60%**；旧窗口追问自动路由到最新一代。
-- **对外回复与崩溃恢复。** 发件箱（Outbox）持久记录待发、送达与丢弃。需要确认的草稿可以先准备，再由用户在面板或主会话决定发送或撤销；渠道暂停或离线时保持待发状态，恢复后按同一投递键仅外发一次，严格以实际回执更新送达结果。`v0.4.1` 新增 PID 感知状态目录锁，既绝不误删活实例锁，也能在 Windows 强杀重启后立即安全回收遗留锁。
+- **对外回复与崩溃恢复。** 发件箱（Outbox）持久记录待发、送达与丢弃。需要确认的草稿可以先准备，再由用户在面板或主会话决定发送或撤销；渠道暂停或离线时保持待发状态，恢复后按同一投递键仅外发一次，严格以实际回执更新送达结果。`v0.4.2` 新增 PID 感知状态目录锁，既绝不误删活实例锁，也能在 Windows 强杀重启后立即安全回收遗留锁。
 
 <p align="center">
   <img src="assets/context-relay-engine.jpg" alt="60% 阈值无损上下文接力引擎" width="880">
@@ -81,15 +81,15 @@ irm https://xyt071024.github.io/dsh-superagent-cn/install.ps1 | iex
 curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 ```
 
-### 方式二：全平台零依赖内置包或独立插件包（[v0.4.1 发布页](https://github.com/xyt071024/dsh-superagent-cn/releases/latest)）
+### 方式二：全平台零依赖内置包或独立插件包（[v0.4.2 发布页](https://github.com/xyt071024/dsh-superagent-cn/releases/latest)）
 
 | 目标环境 | 发行资产 | 启动 / 安装命令 |
 |---|---|---|
-| **Windows x64**（自带 Node + DSH） | `Super-Agent-Bundled-Windows-x64-v0.4.1.zip` | 解压后运行 `start.cmd` |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.1.zip` | 解压后运行 `./start.sh` |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.1.zip` | 解压后运行 `./start.sh` |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.1.zip` | 解压后运行 `./start.sh` |
-| **已有兼容 DSH 环境（仅插件）** | `Super-Agent-Plugin-v0.4.1.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.1.tgz` |
+| **Windows x64**（自带 Node + DSH） | `Super-Agent-Bundled-Windows-x64-v0.4.2.zip` | 解压后运行 `start.cmd` |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.2.zip` | 解压后运行 `./start.sh` |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.2.zip` | 解压后运行 `./start.sh` |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.2.zip` | 解压后运行 `./start.sh` |
+| **已有兼容 DSH 环境（仅插件）** | `Super-Agent-Plugin-v0.4.2.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.2.tgz` |
 
 ### 首次使用建议
 
@@ -99,7 +99,7 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 ---
 
-## v0.4.1 测试与验证边界
+## v0.4.2 测试与验证边界
 
 - **自动化与跨平台 CI**：
   - **Windows 本机 Vitest（81 文件）**：`1,386 passed | 0 failed | 15 skipped`（跳过项为 POSIX 专属守护脚本）；

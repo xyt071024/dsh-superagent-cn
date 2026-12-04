@@ -803,7 +803,7 @@ export class SessionRelay {
   private bound(agent: Agent): string | undefined {
     // A host that mounts no Team service has no roster and no board, which is not an error and not a reason to stay.
     let teams: TeamService | undefined
-    try { teams = this.service<TeamService>('agentTeams', agent.ctx) } catch { teams = undefined }
+    try { teams = this.service<TeamService>('agentTeams', agent) } catch { teams = undefined }
     if (teams === undefined) return undefined
     let members: readonly TeamMember[]
     try { members = teams.listMembers?.(agent) ?? [] } catch (error) {
@@ -860,20 +860,26 @@ export class SessionRelay {
     const agent = this.host.context.agents.get(sessionId as SessionId)
     if (!agent) return []
     let teams: TeamService | undefined
-    try { teams = this.service<TeamService>('agentTeams', agent.ctx) } catch { teams = undefined }
+    try { teams = this.service<TeamService>('agentTeams', agent) } catch { teams = undefined }
     if (!teams?.listTasks) return []
     const result = this.openTasks(teams, agent)
     return result.error === undefined ? result.unassigned : undefined
   }
 
   /**
-   * Reads an optional host service from a Session's own scope first.
-   *
-   * `agentTeams` is mounted inside a group declaring `isolate: { agentTeams: true }`, so a lookup from this plugin's
-   * root context cannot see it; the Agent's context can. The root stays as a fallback for a deployment that does not
-   * isolate it.
+   * Reads an optional host service for a Session, probing `agentPresets.serviceFor(agent, name)` first so services
+   * mounted inside an isolated preset group (like `teams` with `isolate: { agentTeams: true }`) are visible.
    */
-  private service<T>(name: string, scope?: Context): T | undefined {
+  private service<T>(name: string, target?: Agent | Context): T | undefined {
+    const isAgent = (value: unknown): value is Agent => Boolean(value && typeof value === 'object' && 'ctx' in value && 'id' in value)
+    if (isAgent(target)) {
+      try {
+        const presets = this.host.context.get('agentPresets') as { serviceFor?(agent: Agent, serviceName: string): unknown } | undefined
+        const fromPreset = presets?.serviceFor?.(target, name) as T | undefined
+        if (fromPreset !== undefined) return fromPreset
+      } catch { /* agentPresets is optional */ }
+    }
+    const scope = isAgent(target) ? target.ctx : target
     for (const ctx of [scope, this.host.context]) {
       if (!ctx) continue
       try {

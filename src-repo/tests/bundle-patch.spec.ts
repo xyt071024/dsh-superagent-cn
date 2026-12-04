@@ -53,18 +53,42 @@ it('defines the worker preset Executor Sessions run under, with a shell that mov
     '@deepseek-ai/dsh-tool-workflow', '@deepseek-ai/dsh-workflow-ptc']) expect(names).not.toContain(name)
 })
 
-// The executor reads `ctx.get('agentTeams')` to split a hard ticket and to start an independent reviewer, and `WORK_TOOLS`
-// allow-lists the Team tools. An allow list naming a tool the host never loaded is this project's recurring failure: the
-// preset must mount the Team service itself, and the Team service needs durable session storage to keep a roster.
-it('mounts Agent Teams in the worker preset, with the durable session storage its roster needs', async () => {
-  const plugins = flat(presetOf(await patched(), WORKER_PRESET).plugins)
-  const names = plugins.map(row => row.name)
-  for (const name of ['@deepseek-ai/dsh-experimental-agent-team', '@deepseek-ai/dsh-experimental-tool-agent-team',
-    '@deepseek-ai/dsh-session-persistence-jsonl']) expect(names, name).toContain(name)
-  // Isolated, as every other service this preset provides is: without the isolate row the group stays inactive.
-  const group = plugins.find(row => row.id === 'teams')!
+// The executor reads `agent.ctx.get('agentTeams')` to split a hard ticket and to start an independent reviewer, and
+// `WORK_TOOLS` allow-lists the Team tools. The host profile (`@deepseek-ai/dsh-base`) already mounts
+// `session-persistence-jsonl` at the root (`dshHomePath('sessions')`); re-mounting it inside the preset without `root`
+// fails schema validation (`$.root missing required value`) and aborts `dsh-superagent-worker` preset activation, while
+// re-mounting it with a separate `root` either leaks `sessionPersistence` or splits teammate sessions away from the
+// host's `sessions/` directory.
+it('mounts Agent Teams in the worker preset without re-mounting session-persistence-jsonl', async () => {
+  const rows = await patched()
+  const workerPlugins = flat(presetOf(rows, WORKER_PRESET).plugins)
+  const routerPlugins = flat(presetOf(rows, ROUTER_PRESET).plugins)
+  const workerNames = workerPlugins.map(row => row.name)
+  for (const name of ['@deepseek-ai/dsh-experimental-agent-team', '@deepseek-ai/dsh-experimental-tool-agent-team']) {
+    expect(workerNames, name).toContain(name)
+  }
+  expect(workerNames).not.toContain('@deepseek-ai/dsh-session-persistence-jsonl')
+  expect(routerPlugins.map(row => row.name)).not.toContain('@deepseek-ai/dsh-session-persistence-jsonl')
+  // Isolated, as every other service this preset provides is: without the isolate row the group leaks into root.
+  const group = workerPlugins.find(row => row.id === 'teams')!
   expect(group.name).toBe('cordis:group')
   expect((group as unknown as { isolate?: Record<string, unknown> }).isolate).toEqual({ agentTeams: true })
+
+  // Guard against future missing-required-config regressions by validating every resolvable DSH plugin schema.
+  const req = createRequire(import.meta.url)
+  for (const preset of [workerPlugins, routerPlugins]) {
+    for (const row of preset) {
+      if (row.name === 'cordis:group') continue
+      let resolved: string | undefined
+      try { resolved = req.resolve(row.name) } catch { resolved = undefined }
+      if (!resolved) continue
+      const mod = await import(resolved) as { Config?: (value: unknown) => unknown; default?: { Config?: (value: unknown) => unknown } }
+      const schema = mod.Config ?? mod.default?.Config
+      if (typeof schema === 'function') {
+        expect(() => schema(row.config ?? {}), `${row.id} (${row.name})`).not.toThrow()
+      }
+    }
+  }
 })
 
 it('defines the router preset the main Session runs under: the worker\'s 5-second shell and job waits, and only the tools it uses', async () => {

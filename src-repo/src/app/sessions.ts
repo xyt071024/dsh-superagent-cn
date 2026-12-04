@@ -2,12 +2,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
-import { scopeParentOf } from '@deepseek-ai/dsh-scope'
+import { scopeOf, scopeParentOf } from '@deepseek-ai/dsh-scope'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { key, liveTicket, type Ticket } from '../core/index.ts'
-import { mandateInstructions, ticketOfSession, validSessionId } from '../executor/dsh.ts'
+import { mandateInstructions, resolvePresetService, ticketOfSession, validSessionId } from '../executor/dsh.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { AgentDelivery, messageId } from './delivery.ts'
 import type { Effects } from './effects.ts'
@@ -85,6 +85,42 @@ const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash
   'plugin_manager', 'ask_user_question', 'present', 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
 /** What a subagent of a worker may use: look, read, run, and search — never write, and never open more members. */
 const SUBAGENT_TOOLS = ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill']
+/** 交互式协调聊天（isChatCoord）保留用户自装全局/MCP/记忆工具，仅屏蔽不应开放给协调器的内置宿主控制工具。 */
+const CHAT_EXCLUDED_BUILTINS = new Set([
+  'write', 'edit', 'subagent', 'subagent_fork', 'list_subagent_models', 'spawn_teammate', 'wait_agent',
+  'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'send_message', 'list_agents', 'interrupt_agent',
+  'plan_mode', 'enter_plan_mode', 'exit_plan_mode', 'ask_user_question', 'present',
+  'plugin_manager', 'plugin_market', 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit',
+  'goal_create', 'goal_list', 'goal_update', 'workflow_run', 'run_code',
+])
+/** 独立分工对话（division）保留全部工作工具以及用户自装全局/MCP/记忆工具，仅屏蔽极少数跨会话/宿主级控制工具。 */
+const DIVISION_EXCLUDED_BUILTINS = new Set([
+  'plan_mode', 'enter_plan_mode', 'exit_plan_mode', 'plugin_market',
+  'goal_create', 'goal_list', 'goal_update', 'workflow_run', 'run_code',
+])
+
+function allowWithProfileTools(agent: Agent, parent: ReturnType<typeof scopeParentOf>, basePool: readonly string[], excludedBuiltins: ReadonlySet<string>): string[] {
+  const toolsApi = agent.ctx.tools as unknown as {
+    get(name: string, scope?: unknown): unknown
+    view?: (scope?: unknown) => { restrictableNames?: Iterable<string> } | undefined
+  }
+  if (typeof toolsApi.view === 'function') {
+    const scope = scopeOf(agent.ctx) ?? agent
+    const restrictable = toolsApi.view(scope)?.restrictableNames
+    if (restrictable) {
+      const allowed = new Set<string>()
+      const restrictableSet = new Set(restrictable)
+      for (const name of basePool) {
+        if (restrictableSet.has(name) && !excludedBuiltins.has(name)) allowed.add(name)
+      }
+      for (const name of restrictableSet) {
+        if (!excludedBuiltins.has(name)) allowed.add(name)
+      }
+      return [...allowed]
+    }
+  }
+  return basePool.filter(name => toolsApi.get(name, parent) ?? toolsApi.get(name))
+}
 /**
  * What the main Session may use: enough to read, look at an image, run a command and manage its jobs.
  *
@@ -720,7 +756,7 @@ export class Sessions {
     if (division) {
       for (const tool of host.divisionTools?.(agent, division.taskId, division.divisionId) ?? []) register(tool.name, tool.description, tool.schema, tool.execute)
       const parent = scopeParentOf(agent)
-      const known = WORK_TOOLS.filter(name => agent.ctx.tools.get(name, parent))
+      const known = allowWithProfileTools(agent, parent, WORK_TOOLS, DIVISION_EXCLUDED_BUILTINS)
       binding.disposers.push(agent.ctx.tools.restrict({ allow: known }), agent.ctx.tools.guard(() => {
         const linked = host.store.tickets.get(division.taskId)
         if (linked && !liveTicket(linked)) return 'Ticket ended; new work needs a new authorized ticket'
@@ -740,10 +776,10 @@ export class Sessions {
       binding.disposers.push(agent.ctx.tools.restrict({ allow: ['skill', ...shell, 'read', 'read_image', 'job_output', 'job_list', 'job_kill'] }),
         agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent))))
     } else if (isChatCoord) {
-      // 普通聊天启用自动分工协调时，保留读取、搜索和命令行工具以便简单任务在本会话直接完成，同时保留防长阻塞守卫。
+      // 普通聊天启用自动分工协调时，保留读取、搜索、命令行及用户自装扩展工具（如记忆/MCP/跨会话查询），同时保留防长阻塞守卫。
       const parent = scopeParentOf(agent)
       const chatPool = ['skill', 'bash', 'pwsh', 'read', 'read_image', 'glob', 'grep', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch']
-      const allowed = chatPool.filter(name => agent.ctx.tools.get(name) ?? agent.ctx.tools.get(name, parent))
+      const allowed = allowWithProfileTools(agent, parent, chatPool, CHAT_EXCLUDED_BUILTINS)
       binding.disposers.push(agent.ctx.tools.restrict({ allow: allowed }),
         agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent))))
     } else {
@@ -803,8 +839,12 @@ export class Sessions {
     const ticket = this.host.store.tickets.get(ticketId)!
     // Team membership is journaled before the host announces the child Agent. The serial agent/created hook
     // therefore installs this guard before a reviewer can execute its first tool call.
-    let teams: { tryMembership?(agent: Agent): { name: string; role: string; root: Agent } | undefined } | undefined
-    try { teams = this.ctx.get('agentTeams') as typeof teams } catch { /* Agent Teams is optional. */ }
+    // `agentTeams` is mounted inside an isolated preset group (`isolate: { agentTeams: true }`), so probe
+    // `agentPresets.serviceFor` on both the child and its parent worker before falling back to scope contexts.
+    type TeamsLookup = { tryMembership?(agent: Agent): { name: string; role: string; root: Agent } | undefined }
+    const parentAgent = parent !== undefined ? this.ctx.agents?.get(parent as SessionId) : undefined
+    const teams = resolvePresetService<TeamsLookup>(this.ctx, agent, 'agentTeams')
+      ?? (parentAgent ? resolvePresetService<TeamsLookup>(this.ctx, parentAgent, 'agentTeams') : undefined)
     const member = teams?.tryMembership?.(agent)
     if (ticket.review?.state === 'pending' && (!member || (member.role === 'teammate' && member.name === ticket.review.reviewer))) {
       const allowed = new Set(['read', 'read_image', 'glob', 'grep'])

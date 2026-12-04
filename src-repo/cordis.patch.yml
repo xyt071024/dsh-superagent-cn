@@ -120,24 +120,29 @@
                   modelDiscovery: true
                   agentPreset: standard
           # Agent Teams. `WORK_TOOLS` names `spawn_teammate`, `wait_agent` and `team_task_*`, and the executor reads
-          # `ctx.get('agentTeams')` in three places to spawn an independent reviewer and to split a hard ticket. Neither
-          # worked: this preset never mounted the Team packages, so `agentTeams` was always undefined, the allow list named
-          # tools the host had not loaded, and every independent review failed with "Agent Teams is unavailable" while a hard
-          # ticket never split. Mounting the service is what makes those call sites reachable. The Team service requires
-          # durable session storage, so `session-persistence-jsonl` is mounted here too: a teammate roster lives with the
-          # worker session it belongs to and survives a restart of this Executor.
+          # `agent.ctx.get('agentTeams')` to spawn an independent reviewer and to split a hard ticket. The host profile
+          # (`@deepseek-ai/dsh-base`) already mounts `session-persistence-jsonl` at the root (`dshHomePath('sessions')`),
+          # and `TeamService` inherits that authoritative `sessionPersistence` service directly. Re-mounting
+          # `session-persistence-jsonl` inside a preset fails schema validation without `root` (and leaks or splits
+          # session storage if given a separate `root`), blocking the entire `dsh-superagent-worker` preset from mounting.
           - id: teams
             name: cordis:group
             group: true
             isolate:
               agentTeams: true
             config:
-              - id: session-persistence-jsonl
-                name: '@deepseek-ai/dsh-session-persistence-jsonl'
               - id: agent-team
                 name: '@deepseek-ai/dsh-experimental-agent-team'
+                config:
+                  maxMembers: 8
+                  maxTasks: 256
+                  maxMessageBytes: 65536
+                  disposalTimeoutMs: 5000
               - id: tool-agent-team
                 name: '@deepseek-ai/dsh-experimental-tool-agent-team'
+                config:
+                  freshProvider: spawn
+                  forkProvider: fork
           - id: tool-todo
             name: '@deepseek-ai/dsh-tool-todo'
             config:

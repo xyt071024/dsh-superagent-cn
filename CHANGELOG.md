@@ -8,6 +8,24 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-04
+
+`0.4.2` 修复自动分工会话与 Agent Teams 隔离组在真实 DSH 宿主中无法激活的致命配置与作用域问题，并保留用户自装扩展工具：
+
+### 核心修复与增强
+
+1. **移除 `dsh-superagent-worker` 预设 `teams` 组中重复挂载的 `session-persistence-jsonl`**
+   - DSH 宿主根部（`@deepseek-ai/dsh-base`）已挂载唯一权威的 `session-persistence-jsonl`（`root: dshHomePath('sessions')`），`TeamService` 直接继承宿主根部的 `sessionPersistence`。此前预设 `teams` 组内重复挂载了未配 `root` 的 `session-persistence-jsonl`，导致 `dsh-superagent-worker` 预设校验失败（`$.root missing required value`），使 `orchestrator_dispatch` 创建的独立分工会话必然失败；即使强行补写 `root` 也会触发宿主重复服务注册报错（`service "sessionPersistence" has been registered`）。
+   - 移除重复项并补全 `agent-team` / `tool-agent-team` 标准配置后，真实 DSH 宿主下 `dsh-superagent-worker` 与 `dsh-superagent-router` 均零报错激活。
+
+2. **通过 `agentPresets.serviceFor(agent, 'agentTeams')` 打通隔离 `agentTeams` 服务解析**
+   - `teams` 组声明了 `isolate: { agentTeams: true }`，真实 DSH 下不仅插件根上下文读不到 `agentTeams`，连 `agent.ctx.get('agentTeams')` 也跨不过子组隔离符号。
+   - 在 `src/executor/dsh.ts`、`src/app/relay.ts` 与 `src/app/sessions.ts`（含 `limitSubagent`）统一改为优先调用 `@deepseek-ai/dsh-agent-preset-registry` 提供的 `agentPresets.serviceFor(agent, 'agentTeams')`，保留 `agent.ctx` 与根上下文兜底，彻底打通成员名单查询、高难度工单自动拆分、独立复查只读守卫与子会话模型槽位分配。
+
+3. **在交互式协调会话与独立分工会话中保留用户自装扩展工具**
+   - `src/app/sessions.ts` 的工具过滤不再用窄白名单把用户安装在 profile 层的全局工具（如记忆库、跨会话检索、MCP 工具等）静默裁掉，改为在屏蔽内置宿主控制工具的同时保留用户扩展工具。
+   - `tests/bundle-patch.spec.ts` 新增对 `cordis.patch.yml` 全部可解析 DSH 插件的真实 Schema 防回退校验；新增 `tests/teams-preset-v042.spec.ts` 覆盖隔离 `agentTeams` 解析与扩展工具保留。
+
 ## [0.4.1] - 2026-12-01
 
 `0.4.1` 聚焦真实接入与多通道运维诊断体验，修复 GitHub、OneBot（QQ / 微信 / 企业微信）与飞书三条连接链路中的关键痛点：

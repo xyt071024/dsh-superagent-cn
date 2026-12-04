@@ -33,21 +33,32 @@ interface TeamsService {
 /**
  * The Agent Teams service as the worker's own Session sees it.
  *
- * `cordis.patch.yml` mounts the Team packages inside a group declaring `isolate: { agentTeams: true }`, which Cordis
- * turns into a fresh scope label; a lookup only matches a provision carrying the same label, and the walk up the parent
- * chain stops at the first parent whose label differs (cordis/lib/index.js, internal/get and its fiber.parent check).
- * Reading it from `host.context` - this plugin's own root - therefore cannot see it, and this file used to do exactly
- * that: `agentTeams` stayed undefined, so every hard ticket skipped its split and every independent review failed
- * with 'Agent Teams is unavailable' even after the preset mounted the service. Resolve from the Agent's context first,
- * and keep the root as a fallback for a deployment that does not isolate it.
+ * `cordis.patch.yml` mounts the Team packages inside a preset child group declaring `isolate: { agentTeams: true }`.
+ * Neither this plugin's root context nor `agent.ctx.get('agentTeams')` sees into a child group's isolated realm on a
+ * real DSH host; `@deepseek-ai/dsh-agent-preset-registry` exposes `agentPresets.serviceFor(agent, 'agentTeams')`
+ * specifically to resolve isolated preset-owned services for an Agent. Check `agentPresets.serviceFor` first, then
+ * fall back to `agent.ctx` and the plugin root for non-isolated deployments and unit test doubles.
  */
-function teamsOf(context: Context, agent: Agent | undefined): TeamsService | undefined {
-  const read = (ctx: Context | undefined): TeamsService | undefined => {
-    if (!ctx) return undefined
-    // A service absent from this scope throws rather than returning undefined.
-    try { return ctx.get('agentTeams') as TeamsService | undefined } catch { return undefined }
+export function resolvePresetService<T>(context: Context, agent: Agent | undefined, name: string): T | undefined {
+  if (agent) {
+    try {
+      const presets = context.get('agentPresets') as { serviceFor?(target: Agent, serviceName: string): unknown } | undefined
+      const found = presets?.serviceFor?.(agent, name) as T | undefined
+      if (found !== undefined) return found
+    } catch { /* agentPresets is optional */ }
   }
-  return (agent ? read(agent.ctx) : undefined) ?? read(context)
+  for (const ctx of [agent?.ctx, context]) {
+    if (!ctx) continue
+    try {
+      const found = ctx.get(name as never) as T | undefined
+      if (found !== undefined) return found
+    } catch { /* service absent from this scope */ }
+  }
+  return undefined
+}
+
+function teamsOf(context: Context, agent: Agent | undefined): TeamsService | undefined {
+  return resolvePresetService<TeamsService>(context, agent, 'agentTeams')
 }
 
 /** The Session a ticket starts on. A relay may later move it; read `sessionOf` instead of calling this directly. */

@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.1-10b981?style=flat-square" alt="Release v0.4.1"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.2-10b981?style=flat-square" alt="Release v0.4.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -47,7 +47,7 @@ Fresh profiles allow up to **5** extra division conversations per task by defaul
 - **Division & Collaboration.** The coordinator persists work items, dependencies, and owners in local SQLite. Members keep independent contexts and can message peers directly, publish splittable work items, claim open items from other members, and submit deliverables back to the original owner.
 - **Verification & Review.** Code work items require controlled test credentials bound to the current deliverable version (rejecting missing results, forged passes, stale credentials, and manual acceptance on code items). Documentation and research items can record explicit manual acceptance notes. When independent review is enabled, authors cannot self-approve and review findings trigger up to 3 rework rounds.
 - **Context Relay.** Long tasks support automatic context compression and generational session handover (`r1 → r2 → r3`) across main, ticket worker, subagent, and division sessions at a configurable threshold (**60%** by default), with live follow-up routing from older windows.
-- **Outbound Delivery & Crash Recovery.** The outbox persists pending, sent, and dropped receipts. Speculative drafts wait for explicit user confirmation or revocation; while paused or offline, drafts stay pending and settle strictly from authoritative outbox receipts (sending at most once on recovery). `v0.4.1` adds PID-aware state-directory locking that never deletes a live instance's lock while safely reclaiming verified orphaned locks immediately after a Windows forced termination.
+- **Outbound Delivery & Crash Recovery.** The outbox persists pending, sent, and dropped receipts. Speculative drafts wait for explicit user confirmation or revocation; while paused or offline, drafts stay pending and settle strictly from authoritative outbox receipts (sending at most once on recovery). `v0.4.2` adds PID-aware state-directory locking that never deletes a live instance's lock while safely reclaiming verified orphaned locks immediately after a Windows forced termination.
 
 <p align="center">
   <img src="assets/context-relay-engine.jpg" alt="60% Threshold Lossless Context Relay Engine" width="880">
@@ -81,15 +81,15 @@ irm https://xyt071024.github.io/dsh-superagent-cn/install.ps1 | iex
 curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 ```
 
-### Option 2: Zero-Dependency Bundled Archives or Standalone Plugin ([v0.4.1 Release](https://github.com/xyt071024/dsh-superagent-cn/releases/latest))
+### Option 2: Zero-Dependency Bundled Archives or Standalone Plugin ([v0.4.2 Release](https://github.com/xyt071024/dsh-superagent-cn/releases/latest))
 
 | Target Environment | Release Asset | Start / Install |
 |---|---|---|
-| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.1.zip` | Extract and run `start.cmd` |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.1.zip` | Extract and run `./start.sh` |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.1.zip` | Extract and run `./start.sh` |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.1.zip` | Extract and run `./start.sh` |
-| **Existing Compatible DSH Profile** | `Super-Agent-Plugin-v0.4.1.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.1.tgz` |
+| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.2.zip` | Extract and run `start.cmd` |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.2.zip` | Extract and run `./start.sh` |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.2.zip` | Extract and run `./start.sh` |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.2.zip` | Extract and run `./start.sh` |
+| **Existing Compatible DSH Profile** | `Super-Agent-Plugin-v0.4.2.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.2.tgz` |
 
 ### First-Run Steps
 
@@ -99,7 +99,7 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 ---
 
-## v0.4.1 Verification & Known Boundaries
+## v0.4.2 Verification & Known Boundaries
 
 - **Automated & Cross-Platform CI**:
   - **Windows Local Vitest (81 files)**: `1,386 passed | 0 failed | 15 skipped` (15 POSIX service-script specs run in Linux CI);

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Super Agent v0.4.1 · Autonomous Multi-Session Orchestrator for DeepSeek Harness</title>
+<title>Super Agent v0.4.2 · Autonomous Multi-Session Orchestrator for DeepSeek Harness</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="logo">◆</span>
       <span class="brand-name">Super Agent</span>
-      <span class="brand-sub">v0.4.1 · for DeepSeek Harness</span>
+      <span class="brand-sub">v0.4.2 · for DeepSeek Harness</span>
     </div>
 
     <nav class="lang-switch" aria-label="Language">
@@ -32,13 +32,13 @@
     Assign complex work from a main chat, let independent division sessions run parallel parts with per-slot model routing, enforce real test verification and independent review, and rely on 60% lossless context relay, Outbox-authoritative delivery, and PID-aware crash recovery.
   </p>
   <div class="hero-actions">
-    <a href="install.html" class="btn btn-primary">Install v0.4.1</a>
+    <a href="install.html" class="btn btn-primary">Install v0.4.2</a>
     <a href="../docs/en/01-overview.html" class="btn btn-ghost">Read Documentation</a>
     <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest" class="btn btn-ghost">GitHub Releases</a>
     <a href="https://github.com/xyt071024/dsh-superagent-cn" class="btn btn-ghost">Repository</a>
   </div>
   <p style="margin-top:2rem;text-align:center;">
-    <img src="../assets/hero-cover.jpg" alt="Super Agent v0.4.1 Overview" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
+    <img src="../assets/hero-cover.jpg" alt="Super Agent v0.4.2 Overview" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
   </p>
 </section>
 
@@ -61,7 +61,7 @@
   <div class="card">
     <div class="card-icon">↻</div>
     <h3>60% Relay &amp; Instant Crash Recovery</h3>
-    <p>All session roles hand over cleanly at 60% context (r1→r2→r3); speculative drafts track authoritative Outbox receipts; v0.4.1 PID-aware state locking protects live instances and recovers at 0s after hard-kill.</p>
+    <p>All session roles hand over cleanly at 60% context (r1→r2→r3); speculative drafts track authoritative Outbox receipts; v0.4.2 PID-aware state locking protects live instances and recovers at 0s after hard-kill.</p>
   </div>
 </section>
 
@@ -78,7 +78,7 @@
 <section class="doc-index">
   <h2>Architecture Flow &amp; Context Relay</h2>
   <p style="margin:1rem 0;text-align:center;">
-    <img src="../assets/architecture-flow.svg" alt="Super Agent v0.4.1 Architecture" style="max-width:100%;border-radius:12px;">
+    <img src="../assets/architecture-flow.svg" alt="Super Agent v0.4.2 Architecture" style="max-width:100%;border-radius:12px;">
   </p>
   <p style="margin:1.25rem 0 0;text-align:center;">
     <img src="../assets/context-relay-engine.jpg" alt="60% Lossless Context Relay Engine" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
@@ -88,7 +88,7 @@
 <section class="doc-index">
   <h2>Getting Started</h2>
   <ol class="toc">
-    <li><a href="install.html"><span class="num">→</span><span class="title">Install &amp; Lossless Upgrade (v0.4.1)</span><span class="desc">One-line installer, zero-dependency platform ZIPs, and standalone plugin</span></a></li>
+    <li><a href="install.html"><span class="num">→</span><span class="title">Install &amp; Lossless Upgrade (v0.4.2)</span><span class="desc">One-line installer, zero-dependency platform ZIPs, and standalone plugin</span></a></li>
   </ol>
 </section>
 
@@ -108,13 +108,13 @@
 </section>
 
 <section class="quickfacts">
-  <h2>v0.4.1 At a Glance</h2>
+  <h2>v0.4.2 At a Glance</h2>
   <table>
     <tr><th>Item</th><th>Detail</th></tr>
     <tr><td>Deliverables</td><td>One-line scripts (<code>install.ps1</code> / <code>install.sh</code>) / Standalone plugin (<code>.tgz</code>) / 4 zero-dependency platform ZIPs</td></tr>
     <tr><td>Division Sessions</td><td>Default allowance of <strong>5</strong> per task in the originating workspace sidebar, freely adjustable with full pagination, sparse overrides, and strict origin-window model inheritance</td></tr>
     <tr><td>Verification &amp; Peer Flow</td><td>Code/default/config items reject <code>manual_acceptance</code> across create, publish, merge, and legacy SQLite rows; peer messaging, atomic claiming/merging, and non-author review</td></tr>
-    <tr><td>Outbox &amp; Crash Recovery</td><td><code>SpeculativeDraft</code> strictly aligns with authoritative Outbox receipts; <code>v0.4.1</code> PID-aware state lock guards live instances and reclaims orphaned locks at 0s / 5s / 35s / 60s on Windows</td></tr>
+    <tr><td>Outbox &amp; Crash Recovery</td><td><code>SpeculativeDraft</code> strictly aligns with authoritative Outbox receipts; <code>v0.4.2</code> PID-aware state lock guards live instances and reclaims orphaned locks at 0s / 5s / 35s / 60s on Windows</td></tr>
     <tr><td>Concurrency &amp; Relay</td><td>3 concurrent tickets + 1 reserved slot for human follow-ups; 60% generational context relay across orchestrator, worker, subagent, and division sessions</td></tr>
     <tr><td>Review &amp; Bundled Skills</td><td>Up to 3-round read-only independent review + 14 bundled skills + <code>orchestrator_division_todo</code> + <code>scripts/benchmark-throughput.mjs</code></td></tr>
     <tr><td>Verification Gate</td><td>Windows Vitest <strong>1,386</strong> passed (0 failed, 15 POSIX skipped); Linux CI Vitest <strong>1,399</strong> passed (0 failed, 2 skipped); <strong>37/37</strong> acceptance tests; strict bundle checks <strong>0 skipped</strong>; <strong>0</strong> preflight findings</td></tr>
@@ -128,7 +128,7 @@
 </main>
 
 <footer>
-  <p>Super Agent v0.4.1 for DeepSeek Harness · MIT License</p>
+  <p>Super Agent v0.4.2 for DeepSeek Harness · MIT License</p>
   <p class="footer-note">Community-maintained open-source distribution built on DeepSeek Harness.</p>
 </footer>
 

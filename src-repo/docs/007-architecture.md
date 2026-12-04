@@ -484,6 +484,7 @@ The GitHub, Feishu, OneBot, mail and official QQ bot Sources have separate plugi
 | `tests/gates-and-speculative-v0319.spec.ts` | Atomic pre-execution merge gate & counting test double, mandatory controlled test credentials across all five states plus docs manual acceptance, concurrent/crash-recovery speculative draft state machine, and real incoming-event to HTTP/Outbox speculative draft lifecycle |
 | `tests/state-lock.spec.ts` | Live-instance lock preservation, immediate orphaned lock reclamation after hard-killing a real spawned holder process, legacy metadata-free lock refusal, and inode race guard |
 | `tests/channel-diagnostics-v041.spec.ts` | GitHub `GH_TOKEN` / read-only `hosts.yml` fallback with secret-free deployment objects, OneBot inbound health (`lastIncomingAt` / `lastPrivateAt` / `/get_status` / self-inspect gap), and structured Feishu `not_configured` (`appId` / `appSecret`) setup diagnosis |
+| `tests/teams-preset-v042.spec.ts` | Isolated `agentTeams` resolution from parent worker scope in `limitSubagent` and preserving user-installed profile extension tools in interactive chat coordinator and division sessions |
 
 `tests/fixtures/` holds what several tests share: `host.ts`, a simulated DeepSeek Harness host; `panel-server.ts` and `panel.tsx`, the fake management API and the panel around a page; `deployment.ts`, a resolved deployment; `git.ts`, the environment of every git the tests start, which names no repository; and `async.ts`.
 
