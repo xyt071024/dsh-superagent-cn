@@ -14,62 +14,75 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.2-10b981?style=flat-square" alt="Release v0.4.2"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.3-10b981?style=flat-square" alt="Release v0.4.3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
-  <img src="https://img.shields.io/badge/Linux%20CI-1399%20Passed%20%7C%200%20Failed-2ea44f?style=flat-square" alt="Linux CI Tests">
 </p>
 
-Super Agent はコミュニティが保守する DeepSeek Harness（DSH）プラグインです。ワークスペースのチャット、外部メッセージ、バックグラウンドチケットを接続します。メイン会話からプロジェクトのタスクを指示し、並列化できる作業を複数の独立した会話で進め、メイン会話で進捗・テスト結果・レビュー結果を確認できます。
+DeepSeek Harness（DSH）で実際の開発タスクを回していると、だいたい次の 2 つで詰まりやすくなります。
+
+1. **タスクが大きくなると 1 つのチャットでは回らない。** バックエンド修正・UI 調整・テスト追加・ドキュメント確認を全部 1 窓でやると、すぐコンテキストが圧迫されて最初の制約を忘れがちになり、作業も直列で遅くなります。
+2. **席を外すと外部の依頼が止まる。** GitHub の Issue / PR、Feishu や QQ のエラー報告、メールの依頼を裏で受けて調査・テストまで回したいものの、無制限にリポジトリ権限や自動返信を開放するのは怖い。
+
+**Super Agent** は、この 2 つをまとめて扱いやすくするためのコミュニティ保守 DSH プラグインです。DeepSeek 公開の `dsh-superagent-prototype` をベースに、日々の実測と不具合修正を重ねてマルチセッション分担・スロット別モデル割り当て・コンテキスト引き継ぎ・複数チャネル連携・マルチプラットフォーム配布まで整えました。
+
+ひとことで言うと、**メイン会話に大きめのタスクを投げると、必要なぶんだけ同じワークスペースのサイドバーに独立チャットを開いて並列処理し、テストと別セッションによるレビューを経てメイン会話へ結果をまとめて返してくれるプラグイン**です。ワークスペース内の自動分担は外部アカウント未設定のまま即使えます。
 
 ---
 
-## ひとつのタスクから始める
+## 実際の使い勝手
 
-たとえば機能修正、テスト追加、インストール手順の確認を同時に進める場合、DSH ワークスペースで新しいチャットを開き、Super Agent の自動分担プリセットを選択してプラグイン設定で自動分担を有効にします。タスク開始後は、同じワークスペース内で各分担会話を個別に開いて追加指示を出したり、メイン会話で集約結果を確認したりできます。単純な作業は現在のチャットにとどまります。実際の分割数や速度はタスク内容、選択モデル、プロバイダーの同時実行制限に依存します。
+DSH ワークスペースで新しいチャットを開き、プリセットを **「Super Agent · 自動分工協調」** に切り替えて普段どおり依頼するだけです。
 
-新規プロファイルでは 1 タスクあたり最大 **5** つの追加分担会話が既定で許可されます。上限数は固定上限なしで自由に調整でき（ページング到達とスパース保存に対応）、各スロットにプロバイダーとモデルを指定できます。空欄のスロットはタスク開始時のメインチャットで使用しているモデルを厳格に継承します。独立レビューは別枠で記録され、難易度しきい値・思考強度・日次トークン予算管理も設定可能です。
+- ちょっとした質問や小修正はその場ですぐ完了し、無駄に別セッションを開きません。
+- 複数パートに分けられる重い作業は、**同じワークスペースのサイドバー**に独立した分担チャットを立ち上げます。途中で個別チャットを開いて追加指示を出しても、メイン会話でまとめを待っても構いません。
+- 分担セッション・Agent Teams のチームメイト（`spawn_teammate`）・`present` 納品カードが連動し、プロファイルに公式 Agent Teams 拡張や手元の記憶 / MCP ツールが入っていても衝突せず共存できます。
 
-<p align="center">
-  <img src="assets/multi-session-collab.jpg" alt="マルチセッション並列協調と独立レビュー" width="880">
-</p>
-
----
-
-## 作業の流れ
+既定では 1 タスクあたり最大 **5** つの追加分担セッションを許可しますが、上限は自由に調整できます（固定上限なし・ページ切り替え対応）。スロットごとに好きなプロバイダーとモデルを指定でき、**空欄のままにしておけばタスク開始時のメイン会話と同じモデルをそのまま引き継ぎます**。
 
 <p align="center">
-  <img src="assets/architecture-flow.svg" alt="Super Agent ワークフロー構成図" width="940">
-</p>
-
-- **受付（Intake）。** ワークスペースのチャットから直接タスクを開始できます。設定済みの外部ソースはメッセージを会話・スレッド識別子付きイベントへ変換し、コード強制ポリシーと権限範囲に基づいて継続・評価・静観を判断します。外部メッセージや Web コンテンツによる権限昇格はできません。
-- **分担と協調。** コーディネーターが作業項目、依存関係、担当者をローカル SQLite に永続記録します。各メンバーは独立したコンテキストを持ち、直接連絡、分割可能項目の公開、他メンバーの空き項目の引き受け、元担当者への提出を行えます。
-- **検証とレビュー。** コード作業項目は当該納品バージョンに対応する制御テスト結果が必須です（結果欠落・虚偽合格・期限切れ・コード項目の手動検収をすべて拒否）。ドキュメント・調査項目は手動検収の根拠を記録できます。独立レビュー有効時は作成者の自己承認を禁止し、最大 3 ラウンドの差し戻し修正に対応します。
-- **コンテキストリレー。** メイン・チケットワーカー・サブエージェント・分担セッションのすべてで設定しきい値（既定 **60%**）到達時に要約を抽出し新世代セッション（`r1 → r2 → r3`）へ無損失で引き継ぎます。旧ウィンドウへの追記も最新世代へ自動転送されます。
-- **外部返信と障害復旧。** 送信トレイ（Outbox）が待機中・送信済み・破棄の受領状態を永続化します。確認が必要な下書きはユーザー承認まで外発せず、一時停止やオフライン中は待機状態を維持し、復旧後は同一キーで 1 回のみ送信して実受領結果で完了更新します。`v0.4.2` では PID 認識型ディレクトリロックを導入し、稼働中インスタンスのロックを守りつつ Windows 強制終了後の即時再起動でも孤立ロックを安全に回収します。
-
-<p align="center">
-  <img src="assets/context-relay-engine.jpg" alt="60% コンテキストリレーエンジン" width="880">
+  <img src="assets/multi-session-collab.jpg" alt="マルチセッション分担・連携・独立レビュー" width="880">
 </p>
 
 ---
 
-## 接続入口と利用条件
+## 運用で壊れやすい箇所へのガード
 
-| 入口 | 利用条件 |
+<p align="center">
+  <img src="assets/architecture-flow.svg" alt="Super Agent ワークフロー構成" width="940">
+</p>
+
+複数エージェントを同時に走らせると、だいたい細かい境界で事故が起きます。壊れやすい部分はコード側で押さえています。
+
+- **コード変更の自己承認を禁止。** コード系の作業項目は当該リビジョンに対するテスト実行証跡が必須で、手動検収へのすり替えはサーバー側で拒否されます（ドキュメント・調査系のみ手動検収可）。独立レビューを有効にすると作成者の自己レビューを防ぎ、読み取り専用のレビューセッションが最大 3 ラウンドまで差し戻せます。
+- **コンテキスト 60% 到達で自動リレー。** メイン・チケットワーカー・サブエージェント・分担会話のいずれも既定 **60%** で意図・制約・直近の進捗を要約し、新世代セッション（`r1 → r2 → r3`）へ引き継ぎます。古いウィンドウに追記しても最新世代へ自動転送されます。
+- **長時間コマンドで詰まらない。** ワーカーのシェル実行は 5 秒超でバックグラウンドジョブへ自動昇格し、大規模ディレクトリ検索もサンプリングと 60 秒タイムアウトで詰まりにくくしています。
+- **権限境界・重複送信防止・クラッシュ復旧。** 外部チャネルの受信はコード側の許可リストと権限範囲を通るため、外部コメントや Web 本文から権限昇格できません。外部返信は SQLite の Outbox で確認待ち・送信済み・破棄を管理して二重送信を防ぎ、PID 認識型ディレクトリロックが稼働中インスタンスを守りつつ Windows 強制終了後の再起動も安全に復旧します。
+
+<p align="center">
+  <img src="assets/context-relay-engine.jpg" alt="60% コンテキストリレー" width="880">
+</p>
+
+---
+
+## 対応チャネルと準備するもの
+
+| 入口 | 必要な準備 |
 |---|---|
-| **DSH ワークスペースチャット** | 利用可能なモデル接続を設定し、対象ワークスペース内で自動分担プリセットを選択 |
-| **GitHub** | 対象リポジトリを接続し、認証情報・監視範囲・操作権限を設定（Issue/PR タイトルと本文の `@` メンションに対応） |
-| **個人 QQ・WeChat・WeCom** | 互換 OneBot ゲートウェイを用意し、手順に従ってログインおよびイベント／メッセージ API を設定（同一グループ／DM 権限付き引用参照と画像添付に対応、別途バックグラウンドサービスが必要な場合あり） |
-| **公式 QQ Bot** | Tencent Open Platform のボット認証情報を設定し、許可された範囲で送受信 |
-| **Feishu・Gmail／メール** | 導入ガイドに従ってボット（`post` リッチテキスト・埋込画像対応）またはメール認証を設定（受信 IMAP・送信 SMTP） |
+| **DSH ワークスペースチャット** | 利用可能なモデル設定のみ（外部アカウント未設定のまま即利用可能） |
+| **GitHub** | 対象リポジトリと認証情報（`gh` 認証のほか `GH_TOKEN` / `GITHUB_TOKEN` や読み取り専用 `hosts.yml` に自動フォールバック、Issue / PR タイトルと本文の `@` メンション対応） |
+| **個人 QQ / WeChat / WeCom** | OneBot 互換ブリッジ（引用参照・画像添付・受信滞留検知に対応） |
+| **公式 QQ Bot** | Tencent Open Platform のボット認証情報 |
+| **Feishu / メール（Gmail 対応）** | Feishu は `lark-cli`（リッチテキスト・画像・未設定診断対応）、メールは標準 IMAP / SMTP |
 
 ---
 
-## インストールと初回利用
+## インストール
 
-### 方法 1：ワンライナー導入スクリプト（最新版の動的解決＋SHA-256 検証）
+### ワンライナー導入（おすすめ）
+
+最新リリースを自動解決して SHA-256 を検証します。既存の `superagent` プロファイルがある場合は自動バックアップのうえ設定・他プラグインを保ったままアップグレードします。
 
 **Windows（PowerShell）：**
 ```powershell
@@ -81,29 +94,33 @@ irm https://xyt071024.github.io/dsh-superagent-cn/install.ps1 | iex
 curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 ```
 
-### 方法 2：Node.js・DSH 同梱バンドル版 / プラグイン単体（[v0.4.2 リリース](https://github.com/xyt071024/dsh-superagent-cn/releases/latest)）
+### 同梱バンドル / 単体プラグイン（[Releases](https://github.com/xyt071024/dsh-superagent-cn/releases/latest)）
 
 | 対象環境 | 配布ファイル | 起動・導入方法 |
 |---|---|---|
-| **Windows x64**（Node＋DSH 同梱） | `Super-Agent-Bundled-Windows-x64-v0.4.2.zip` | 解凍して `start.cmd` を実行 |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.2.zip` | 解凍して `./start.sh` を実行 |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.2.zip` | 解凍して `./start.sh` を実行 |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.2.zip` | 解凍して `./start.sh` を実行 |
-| **既存 DSH 環境向け単体プラグイン** | `Super-Agent-Plugin-v0.4.2.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.2.tgz` |
+| **Windows x64**（Node＋DSH 同梱） | `Super-Agent-Bundled-Windows-x64-v0.4.3.zip` | 解凍して `start.cmd` を実行 |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.3.zip` | 解凍して `./start.sh` を実行 |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.3.zip` | 解凍して `./start.sh` を実行 |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.3.zip` | 解凍して `./start.sh` を実行 |
+| **既存 DSH 環境向け単体プラグイン** | `Super-Agent-Plugin-v0.4.3.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.3.tgz` |
+
+初回起動後はまずモデルを設定し、**Superagent → 設定** で分担上限と日次トークン予算を確認してから、読み取り専用の小さな調査タスクで感触を確かめるのがおすすめです。詳しくは [導入ガイド](https://xyt071024.github.io/dsh-superagent-cn/ja/install.html) をご覧ください。
 
 ---
 
-## v0.4.2 検証状況と適用範囲
+## 検証範囲とあらかじめ知っておきたいこと
 
-- **自動テスト・クロスプラットフォーム CI**：Windows ローカル Vitest（81 ファイル）`1,386 passed | 0 failed | 15 skipped`、Linux CI Vitest（81 ファイル）`1,399 passed | 0 failed | 2 skipped`、独立検収スイート（第 41〜50 号）`37/37 passed`、厳格モード `windows-bundle` `2/2 (0 skipped)`、プリフライト検査 5 成果物 **0 件検出**。
-- **Windows 分離実パッケージ検証**：新規導入・修復・無損失アップグレード・HTTP 200・稼働中ロック保護（`ELOCKED`）・強制終了後 **0s / 5s / 35s / 60s** 再起動復旧を確認済み。
-- **未検証範囲**：商用 API キーでの実スループット、外部実アカウントでの実送受信、Linux / macOS 実機デスクトップ起動・ロールバック、クラウド常時継続、月跨ぎ長期記憶、自律外部ウォッチドッグは本版の保証対象外です。
+各リリース前にクロスプラットフォームの自動テスト、CI、プリフライト検査、Windows 分離環境での新規導入・アップグレード・ロック保護・強制終了復旧・実 DSH 宿主（公式 Agent Teams 共存含む）を検証しています。詳細な件数や SHA-256 は各 [GitHub Release](https://github.com/xyt071024/dsh-superagent-cn/releases/latest) に記載しています。
+
+- **速度と同時実行数は契約モデルの制限に依存します。** 並列スケジューリングはプラグインが行いますが、実スループットやレート制限はモデル API 側次第です。
+- **外部ブリッジやアカウント認証は各環境で準備が必要です。** サードパーティ製 OneBot クライアント側の受信不具合は検知・警告できますが、クライアント本体は修復できません。
+- **実機環境差：** Linux / macOS 物理デスクトップでのロールバックや商用 API キーでの長時間負荷はご利用環境に合わせてご確認ください。クラウド常時継続・月跨ぎ長期記憶・外部自律ウォッチドッグは本プラグインの範囲外です。
 
 ---
 
-## プロジェクトの由来・ライセンス
+## クレジットとライセンス
 
-DeepSeek Harness チーム公開の Super-agent プロトタイプを基盤としたコミュニティ保守版です（[MIT License](LICENSE)）。
+DeepSeek Harness チーム公開の [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)（MIT）をもとにコミュニティが独立保守しています。
 
-- **上流プロトタイプ**：[deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype)（MIT）
+- **ライセンス**：[MIT License](LICENSE)
 - **リポジトリ**：[xyt071024/dsh-superagent-cn](https://github.com/xyt071024/dsh-superagent-cn)

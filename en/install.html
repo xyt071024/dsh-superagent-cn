@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Install &amp; Upgrade · Super Agent v0.4.2</title>
+<title>Install &amp; Upgrade · Super Agent v0.4.3</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
@@ -13,14 +13,14 @@
     <div class="brand">
       <span class="logo">◆</span>
       <span class="brand-name">Super Agent</span>
-      <span class="brand-sub">v0.4.2 · for DeepSeek Harness</span>
+      <span class="brand-sub">v0.4.3 · for DeepSeek Harness</span>
     </div>
     <nav class="lang-switch" aria-label="Language"><details class="lang-menu"><summary>English</summary><div class="lang-list"><a href="../install.html" data-lang="zh">中文</a><a href="../ja/install.html" data-lang="ja">日本語</a></div></details></nav>
   </div>
 </header>
 
 <main class="doc">
-<h1>Install &amp; Lossless Upgrade (v0.4.2)</h1>
+<h1>Install &amp; Lossless Upgrade (v0.4.3)</h1>
 
 <p>Three ways to install. Pick the one that fits your setup.</p>
 
@@ -42,11 +42,11 @@
 
 <p>No need to pre-install Node or DSH. Download the package for your system, unzip, and run the start script.</p>
 
-<table><thead><tr><th>System</th><th>Download (v0.4.2)</th></tr></thead><tbody>
-<tr><td><strong>Windows x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Bundled-Windows-x64-v0.4.2.zip">Super-Agent-Bundled-Windows-x64-v0.4.2.zip</a> · ~195 MB</td></tr>
-<tr><td><strong>macOS Apple Silicon</strong><br>(M1/M2/M3/M4)</td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Bundled-macOS-arm64-v0.4.2.zip">Super-Agent-Bundled-macOS-arm64-v0.4.2.zip</a> · ~194 MB</td></tr>
-<tr><td><strong>macOS Intel</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Bundled-macOS-x64-v0.4.2.zip">Super-Agent-Bundled-macOS-x64-v0.4.2.zip</a> · ~193 MB</td></tr>
-<tr><td><strong>Linux x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Bundled-Linux-x64-v0.4.2.zip">Super-Agent-Bundled-Linux-x64-v0.4.2.zip</a> · ~202 MB</td></tr>
+<table><thead><tr><th>System</th><th>Download (v0.4.3)</th></tr></thead><tbody>
+<tr><td><strong>Windows x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Bundled-Windows-x64-v0.4.3.zip">Super-Agent-Bundled-Windows-x64-v0.4.3.zip</a> · ~195 MB</td></tr>
+<tr><td><strong>macOS Apple Silicon</strong><br>(M1/M2/M3/M4)</td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Bundled-macOS-arm64-v0.4.3.zip">Super-Agent-Bundled-macOS-arm64-v0.4.3.zip</a> · ~194 MB</td></tr>
+<tr><td><strong>macOS Intel</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Bundled-macOS-x64-v0.4.3.zip">Super-Agent-Bundled-macOS-x64-v0.4.3.zip</a> · ~193 MB</td></tr>
+<tr><td><strong>Linux x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Bundled-Linux-x64-v0.4.3.zip">Super-Agent-Bundled-Linux-x64-v0.4.3.zip</a> · ~202 MB</td></tr>
 </tbody></table>
 
 <h3>Steps</h3>
@@ -73,7 +73,7 @@ The terminal prints the address, e.g. <code>http://127.0.0.1:3087</code>.</li>
 </ol>
 
 <div class="callout">
-<p><strong>Lossless upgrade &amp; crash recovery:</strong> If the profile already exists, the launcher backs up and upgrades <code>dsh-superagent</code> in place while preserving your <code>cordis.patch.yml</code> and other plugins. <code>v0.4.2</code> adds PID-aware state directory locking so live instances are never clobbered while hard-killed Windows instances recover immediately at 0s.</p>
+<p><strong>Lossless upgrade &amp; crash recovery:</strong> If the profile already exists, the launcher backs up and upgrades <code>dsh-superagent</code> in place while preserving your <code>cordis.patch.yml</code> and other plugins. <code>v0.4.3</code> adds PID-aware state directory locking so live instances are never clobbered while hard-killed Windows instances recover immediately at 0s.</p>
 </div>
 
 <hr>
@@ -82,13 +82,13 @@ The terminal prints the address, e.g. <code>http://127.0.0.1:3087</code>.</li>
 
 <p>If DSH is already installed and you prefer offline installation:</p>
 
-<pre><code>dsh plugin add ./Super-Agent-Plugin-v0.4.2.tgz</code></pre>
+<pre><code>dsh plugin add ./Super-Agent-Plugin-v0.4.3.tgz</code></pre>
 
 <p>Or a specific profile:</p>
 
-<pre><code>dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.2.tgz</code></pre>
+<pre><code>dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.3.tgz</code></pre>
 
-<p>Download: <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Plugin-v0.4.2.tgz">Super-Agent-Plugin-v0.4.2.tgz</a> · ~0.4 MB</p>
+<p>Download: <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Plugin-v0.4.3.tgz">Super-Agent-Plugin-v0.4.3.tgz</a> · ~0.4 MB</p>
 
 <p class="muted">Requires Node.js 22.19+ (or 24+) and DSH 0.2.2+.</p>
 
@@ -145,7 +145,7 @@ The terminal prints the address, e.g. <code>http://127.0.0.1:3087</code>.</li>
 </main>
 
 <footer>
-  <p><a href="index.html" style="color:inherit">Home</a> · Super Agent v0.4.2 · MIT License</p>
+  <p><a href="index.html" style="color:inherit">Home</a> · Super Agent v0.4.3 · MIT License</p>
 </footer>
 
 </body>

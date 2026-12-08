@@ -75,7 +75,8 @@
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
-              sampleOverCapGlobResults: false
+              sampleOverCapGlobResults: true
+              timeoutMs: 60000
           # A wait for a job ends after 5 s too; the job's end wakes the worker with its result.
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
@@ -120,14 +121,18 @@
                   modelDiscovery: true
                   agentPreset: standard
           # Agent Teams. `WORK_TOOLS` names `spawn_teammate`, `wait_agent` and `team_task_*`, and the executor reads
-          # `agent.ctx.get('agentTeams')` to spawn an independent reviewer and to split a hard ticket. The host profile
-          # (`@deepseek-ai/dsh-base`) already mounts `session-persistence-jsonl` at the root (`dshHomePath('sessions')`),
-          # and `TeamService` inherits that authoritative `sessionPersistence` service directly. Re-mounting
-          # `session-persistence-jsonl` inside a preset fails schema validation without `root` (and leaks or splits
-          # session storage if given a separate `root`), blocking the entire `dsh-superagent-worker` preset from mounting.
+          # `agentPresets.serviceFor(agent, 'agentTeams')` (falling back to `agent.ctx` / root) to spawn an independent
+          # reviewer and to split a hard ticket.
+          # 1) The host profile (`@deepseek-ai/dsh-base`) already mounts `session-persistence-jsonl` at the root, so
+          #    this group must never re-mount it.
+          # 2) If the host profile already loads Agent Teams at root (for example `@deepseek-ai/dsh-experimental-agent-team-profile`),
+          #    mounting a second `tool-agent-team` inside this preset causes both instances to listen on global
+          #    `agent/created` and register `prompt section "team:policy"` twice on the same agent scope. Skip this
+          #    preset-local `teams` group whenever root already provides or enables Agent Teams, and share the root service.
           - id: teams
             name: cordis:group
             group: true
+            disabled: !!js "Boolean(ctx.root.get('agentTeams')) || [...(ctx.root.loader?.entries?.() ?? [])].some(entry => !entry.disabled && (entry.options?.name === '@deepseek-ai/dsh-experimental-agent-team' || entry.options?.name === '@deepseek-ai/dsh-experimental-tool-agent-team'))"
             isolate:
               agentTeams: true
             config:
@@ -143,6 +148,8 @@
                 config:
                   freshProvider: spawn
                   forkProvider: fork
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
           - id: tool-todo
             name: '@deepseek-ai/dsh-tool-todo'
             config:

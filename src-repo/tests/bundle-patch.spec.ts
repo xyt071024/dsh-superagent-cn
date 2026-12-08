@@ -43,12 +43,13 @@ it('defines the worker preset Executor Sessions run under, with a shell that mov
   // Spawned subagents run under standard, whose shell moves a command to the background only after 60 s; forked ones, which would run under
   // this preset, are left out.
   expect(named('@deepseek-ai/dsh-tool-subagent')).toEqual([expect.objectContaining({ provider: 'spawn', agentPreset: 'standard' })])
-  // What a worker needs, and none of what asks a person, presents, plans, changes the profile, schedules, sets goals or runs workflows.
+  // What a worker needs (including deliverable presentation and sampled/60s search), and none of what asks a person, plans, changes the profile, schedules, sets goals or runs workflows.
+  expect(named('@deepseek-ai/dsh-tool-fs-search')).toEqual([{ sampleOverCapGlobResults: true, timeoutMs: 60000 }])
   for (const name of ['@deepseek-ai/dsh-tool-fs', '@deepseek-ai/dsh-tool-fs-search', '@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-skill',
-    '@deepseek-ai/dsh-tool-todo', '@deepseek-ai/dsh-tool-subagent', '@deepseek-ai/dsh-tool-subagent-control', '@deepseek-ai/dsh-compaction-basic',
-    '@deepseek-ai/dsh-compaction-tool-result-pruner', '@deepseek-ai/dsh-agent-instructions']) expect(named(name).length).toBeGreaterThan(0)
+    '@deepseek-ai/dsh-tool-todo', '@deepseek-ai/dsh-tool-subagent', '@deepseek-ai/dsh-tool-subagent-control', '@deepseek-ai/dsh-tool-present',
+    '@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-compaction-tool-result-pruner', '@deepseek-ai/dsh-agent-instructions']) expect(named(name).length).toBeGreaterThan(0)
   const names = plugins.map(row => row.name)
-  for (const name of ['@deepseek-ai/dsh-tool-ask-user', '@deepseek-ai/dsh-tool-present', '@deepseek-ai/dsh-plan-mode', '@deepseek-ai/dsh-plugin-manager/tools',
+  for (const name of ['@deepseek-ai/dsh-tool-ask-user', '@deepseek-ai/dsh-plan-mode', '@deepseek-ai/dsh-plugin-manager/tools',
     '@deepseek-ai/dsh-plugin-market/tools', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-tool-goal', '@deepseek-ai/dsh-command-goal',
     '@deepseek-ai/dsh-tool-workflow', '@deepseek-ai/dsh-workflow-ptc']) expect(names).not.toContain(name)
 })
@@ -70,9 +71,14 @@ it('mounts Agent Teams in the worker preset without re-mounting session-persiste
   expect(workerNames).not.toContain('@deepseek-ai/dsh-session-persistence-jsonl')
   expect(routerPlugins.map(row => row.name)).not.toContain('@deepseek-ai/dsh-session-persistence-jsonl')
   // Isolated, as every other service this preset provides is: without the isolate row the group leaks into root.
+  // Also guarded by a `disabled` !!js expression so when the host profile already provides/enables Agent Teams at root
+  // (e.g. `@deepseek-ai/dsh-experimental-agent-team-profile`), this preset skips mounting a duplicate `tool-agent-team`
+  // that would double-register `prompt section "team:policy"` on every created agent.
   const group = workerPlugins.find(row => row.id === 'teams')!
   expect(group.name).toBe('cordis:group')
   expect((group as unknown as { isolate?: Record<string, unknown> }).isolate).toEqual({ agentTeams: true })
+  expect(group.disabled).toBeDefined()
+  expect(String((group.disabled as { __jsExpr?: string } | undefined)?.__jsExpr ?? group.disabled)).toContain('agentTeams')
 
   // Guard against future missing-required-config regressions by validating every resolvable DSH plugin schema.
   const req = createRequire(import.meta.url)

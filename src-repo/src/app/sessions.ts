@@ -84,7 +84,7 @@ const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash
   // A general agent installs what it needs instead of reporting the work as impossible.
   'plugin_manager', 'ask_user_question', 'present', 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']
 /** What a subagent of a worker may use: look, read, run, and search — never write, and never open more members. */
-const SUBAGENT_TOOLS = ['read', 'read_image', 'grep', 'bash', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill']
+const SUBAGENT_TOOLS = ['read', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill']
 /** 交互式协调聊天（isChatCoord）保留用户自装全局/MCP/记忆工具，仅屏蔽不应开放给协调器的内置宿主控制工具。 */
 const CHAT_EXCLUDED_BUILTINS = new Set([
   'write', 'edit', 'subagent', 'subagent_fork', 'list_subagent_models', 'spawn_teammate', 'wait_agent',
@@ -134,17 +134,17 @@ const NO_WAIT = 'Reports, follow_up notices, new candidates and a background job
 /** What a main Session under `standard` is told when its command would wait the shell's default. */
 const DEFAULT_WAIT = 'This shell waits up to 60 seconds by default: pass timeoutMs of at most 30000, or run_in_background, '
   + 'as a waiting step holds back new candidates.'
-/** `sleep` at a command position: the start, after ; & | ( { ! ` or a newline, or after a keyword or a command that runs it. */
-const SLEEP = /(?:^|[;&|({!`\n]|\b(?:do|then|else|elif|if|while|until|time|exec|nohup|command|env)\s)\s*(?:\S*\/)?sleep\b/
+/** `sleep` / PowerShell `Start-Sleep` at a command position: the start, after ; & | ( { ! ` or a newline, or after a keyword or wrapper. */
+const SLEEP = /(?:^|[;&|({!`\n]|\b(?:do|then|else|elif|if|while|until|time|exec|nohup|command|env)\s)\s*(?:\S*\/)?(?:sleep|start-sleep)\b/i
 /**
- * The main Session's guard: it refuses a bash command that runs sleep or asks to hold the step longer than 30 seconds, and a
+ * The main Session's guard: it refuses a bash/pwsh command that runs sleep or asks to hold the step longer than 30 seconds, and a
  * job wait longer than 5 seconds. Under `standard`, as a main Session created before the router preset runs, the shell holds
  * a command 60 seconds and a job wait lasts 30 seconds by default, so a command needs a timeout or the background, and a
  * job wait its timeout; the router preset ends both after 5 seconds.
  */
 function noWait({ name, arguments: input }: { name: string; arguments: unknown }, routed: () => boolean): string | undefined {
   const args = (input ?? {}) as { command?: unknown; timeoutMs?: unknown; run_in_background?: unknown; wait?: unknown; timeout_ms?: unknown }
-  if (name === 'bash') {
+  if (name === 'bash' || name === 'pwsh') {
     const sleeps = typeof args.command === 'string' && SLEEP.test(args.command)
     if (sleeps || typeof args.timeoutMs === 'number' && args.timeoutMs > 30_000) return NO_WAIT
     if (args.timeoutMs === undefined && args.run_in_background !== true && !routed()) return DEFAULT_WAIT
@@ -366,13 +366,13 @@ export class Sessions {
     return result.agent
   }
   /** 判断某个普通聊天会话是否由用户启用了「Super Agent · 自动分工协调」预设（跨重启恢复）。 */
-  isChatCoordinator(sessionId: string): boolean {
+  isChatCoordinator(sessionId: string, candidate?: Agent): boolean {
     if (sessionId === this.host.masterId) return false
     if (ticketOfSession(this.host.store, sessionId) !== undefined) return false
     if (this.host.store.get(KV.sessions.divisionOwner(sessionId))) return false
     if (this.chatCoordinators.has(sessionId)) return true
     if (this.host.store.get(KV.sessions.chatCoordinator(sessionId)) === true) return true
-    const agent = this.ctx.agents.get(sessionId as SessionId)
+    const agent = candidate ?? this.ctx.agents.get(sessionId as SessionId)
     if (!agent || this.bindings.get(agent)?.subagent) return false
     return this.routed(agent)
   }
@@ -706,7 +706,7 @@ export class Sessions {
     if (this.bindings.has(agent)) return
     const host = this.host
     const isCoreMaster = agent.id === host.masterId || this.pendingOrchestrators.has(agent.id)
-    const isChatCoord = !isCoreMaster && this.isChatCoordinator(agent.id)
+    const isChatCoord = !isCoreMaster && this.isChatCoordinator(agent.id, agent)
     if (isChatCoord) this.chatCoordinators.add(agent.id)
     const master = isCoreMaster || isChatCoord
     const ticket = master ? undefined : this.ticketOf(agent)
@@ -719,7 +719,7 @@ export class Sessions {
     this.updateModelHealth()
     // Disable variable interpolation so literal ${{ ... }} expressions in team prompts are preserved.
     binding.disposers.push(agent.ctx.systemPrompt.section({ name: 'dsh-superagent-policy', order: 9999, interpolate: false, text: context => {
-      const version = this.promptFor(agent, context.signal !== undefined)
+      const version = this.promptFor(agent, context?.signal !== undefined)
       const current = ticket && host.store.tickets.get(ticket.id)
       const composed = host.prompts.compose(version.config, master ? 'orchestrator' : 'worker', current ? host.environment(current) : undefined)
       return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}`
@@ -828,28 +828,53 @@ export class Sessions {
   private async limitSubagent(agent: Agent): Promise<void> {
     if (this.bindings.has(agent)) return
     const persistedParent = this.host.store.get(KV.sessions.subagentParent(agent.id))
-    let parent = agent.session.header.parentSession ?? persistedParent
+    const directParentId = agent.session.header.parentSession ?? persistedParent
+    let parent = directParentId
     // Up the subagents' parents to the worker, which are loaded while their subagents run.
     for (let depth = 0; parent !== undefined && ticketOfSession(this.host.store, parent) === undefined && depth < 8; depth++) {
       parent = this.ctx.agents.get(parent as SessionId)?.session.header.parentSession ?? this.host.store.get(KV.sessions.subagentParent(parent))
     }
     const ticketId = (parent === undefined ? undefined : ticketOfSession(this.host.store, parent))
       ?? this.host.store.get(KV.sessions.subagentTicket(agent.id))
-    if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) return
+    type TeamsLookup = { tryMembership?(agent: Agent): { name: string; role: string; root: Agent } | undefined }
+    const directParentAgent = directParentId !== undefined ? this.ctx.agents?.get(directParentId as SessionId) : undefined
+    const parentAgent = parent !== undefined ? this.ctx.agents?.get(parent as SessionId) : directParentAgent
+    const teams = resolvePresetService<TeamsLookup>(this.ctx, agent, 'agentTeams')
+      ?? (parentAgent ? resolvePresetService<TeamsLookup>(this.ctx, parentAgent, 'agentTeams') : undefined)
+      ?? (directParentAgent && directParentAgent !== parentAgent ? resolvePresetService<TeamsLookup>(this.ctx, directParentAgent, 'agentTeams') : undefined)
+    const member = teams?.tryMembership?.(agent)
+    const attachParentAddressHint = (): (() => void)[] => {
+      // Plain subagents (non-Team members) address their parent via exact session ID in `send_message`, not the Team alias `"lead"`.
+      if (member || !directParentId) return []
+      const sysPrompt = (agent.ctx as unknown as { systemPrompt?: { section?: (opts: Record<string, unknown>) => () => void } }).systemPrompt
+      if (typeof sysPrompt?.section !== 'function') return []
+      return [sysPrompt.section({
+        name: 'dsh-superagent-subagent-parent',
+        order: 9998,
+        interpolate: false,
+        text: () => `Parent session ID: "${directParentId}". When messaging your parent session with send_message, pass target: "${directParentId}" (the Team alias "lead" applies only to Agent Teams teammates).`,
+      })]
+    }
+    if (ticketId === undefined || !this.host.store.tickets.get(ticketId)) {
+      const parentPreset = directParentAgent?.session.header.agentPreset
+      const isSuperAgentDescendant = directParentId !== undefined && (
+        parentPreset === WORKER_PRESET
+        || parentPreset === ROUTER_PRESET
+        || this.host.store.get(KV.sessions.divisionOwner(directParentId)) !== undefined
+      )
+      if (isSuperAgentDescendant) {
+        const hintDisposers = attachParentAddressHint()
+        if (hintDisposers.length > 0) this.bindings.set(agent, { disposers: hintDisposers, subagent: true })
+      }
+      return
+    }
     const ticket = this.host.store.tickets.get(ticketId)!
     // Team membership is journaled before the host announces the child Agent. The serial agent/created hook
     // therefore installs this guard before a reviewer can execute its first tool call.
-    // `agentTeams` is mounted inside an isolated preset group (`isolate: { agentTeams: true }`), so probe
-    // `agentPresets.serviceFor` on both the child and its parent worker before falling back to scope contexts.
-    type TeamsLookup = { tryMembership?(agent: Agent): { name: string; role: string; root: Agent } | undefined }
-    const parentAgent = parent !== undefined ? this.ctx.agents?.get(parent as SessionId) : undefined
-    const teams = resolvePresetService<TeamsLookup>(this.ctx, agent, 'agentTeams')
-      ?? (parentAgent ? resolvePresetService<TeamsLookup>(this.ctx, parentAgent, 'agentTeams') : undefined)
-    const member = teams?.tryMembership?.(agent)
     if (ticket.review?.state === 'pending' && (!member || (member.role === 'teammate' && member.name === ticket.review.reviewer))) {
       const allowed = new Set(['read', 'read_image', 'glob', 'grep'])
       const dispose = agent.ctx.tools.guard(execution => allowed.has(execution.name) ? undefined : 'Independent review permits read-only tools only')
-      this.bindings.set(agent, { disposers: [dispose], subagent: true })
+      this.bindings.set(agent, { disposers: [dispose, ...attachParentAddressHint()], subagent: true })
       return
     }
     if (member?.role === 'teammate' || (!member && (agent.session.header.parentSession === parent || persistedParent === parent))) {
@@ -877,7 +902,7 @@ export class Sessions {
         }
       }
     }
-    this.bindings.set(agent, { disposers: this.workOnly(agent, ticketId, true), subagent: true })
+    this.bindings.set(agent, { disposers: [...this.workOnly(agent, ticketId, true), ...attachParentAddressHint()], subagent: true })
   }
   /** Register the skills of a prompt version in the agent's skill scope, in place of an earlier version's. */
   private bindSkills(binding: SessionBinding, version: PromptVersion, includeOperational = false): void {

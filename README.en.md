@@ -8,68 +8,81 @@
   <a href="README.md">简体中文</a> &nbsp;·&nbsp;
   <a href="README.en.md"><strong>English</strong></a> &nbsp;·&nbsp;
   <a href="README.ja.md">日本語</a> &nbsp;·&nbsp;
-  <a href="https://xyt071024.github.io/dsh-superagent-cn/en/index.html">Documentation</a> &nbsp;·&nbsp;
+  <a href="https://xyt071024.github.io/dsh-superagent-cn/en/index.html">Docs</a> &nbsp;·&nbsp;
   <a href="https://xyt071024.github.io/dsh-superagent-cn/en/install.html">Install Guide</a> &nbsp;·&nbsp;
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.2-10b981?style=flat-square" alt="Release v0.4.2"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.3-10b981?style=flat-square" alt="Release v0.4.3"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
-  <img src="https://img.shields.io/badge/Linux%20CI-1399%20Passed%20%7C%200%20Failed-2ea44f?style=flat-square" alt="Linux CI Tests">
 </p>
 
-Super Agent is a community-maintained DeepSeek Harness (DSH) plugin that connects workspace chat, external messages, and background tickets. You can assign a project task from one main conversation, let multiple independent conversations work on parallel parts, and return to the main conversation to check progress, test results, and review feedback.
+If you use DeepSeek Harness (DSH) on real projects, you quickly run into two practical walls:
+
+1. **One chat window hits its ceiling fast.** Once a task touches backend code, UI, tests, and docs at the same time, a single thread fills up, starts dropping earlier constraints, and forces everything to happen one step at a time.
+2. **Work stops the moment you step away.** Issues and PR comments show up on GitHub, bug reports land in Feishu or QQ, and requests sit in email—you want an agent to triage, investigate, and run tests in the background without blindly handing it unrestricted repo or messaging access.
+
+**Super Agent** is a community-maintained DSH plugin built to handle both. Starting from DeepSeek's open-source `dsh-superagent-prototype`, we expanded it through real day-to-day testing into a multi-session workspace coordinator and background ticket runner with cross-platform bundles.
+
+In short: **drop a complex task into your main chat, let Super Agent spin up independent openable sessions in the same workspace sidebar for the parts that can run in parallel, verify code changes with real tests and an independent read-only reviewer, and bring the result back to your main chat.** Workspace auto-division works right out of the box—no external accounts required. Connect GitHub, chat gateways, or email later only if you need them.
 
 ---
 
-## Start from a Task
+## What It Feels Like to Use
 
-For example, when you need to change a feature, add tests, and verify the installation docs at the same time, start a chat in your DSH workspace, pick the Super Agent auto-division preset, and enable automatic division in Settings. Once the task starts, you can open each division conversation in the same workspace to give targeted follow-up instructions or inspect the consolidated summary back in the main conversation. Simple tasks stay in the current chat. Actual split counts and throughput depend on the task, chosen models, and provider concurrency limits.
+Open a chat in your DSH workspace, pick the **Super Agent · Auto-Division Coordination** preset, and describe what you need as usual:
 
-Fresh profiles allow up to **5** extra division conversations per task by default. You can freely adjust that limit (no fixed 16 cap, with paginated slot browsing and sparse storage) and assign a provider and model to each slot; unassigned slots strictly inherit the model active in the originating main chat. Independent review is tracked separately, alongside complexity thresholds, reasoning effort, and daily token budget controls.
+- Small requests stay right in the current chat without opening extra sessions or wasting tokens.
+- Larger tasks with separable parts automatically open independent division chats in the **same workspace sidebar**. You can click into any division to steer it directly, or stay in the main chat and wait for the consolidated report.
+- Division sessions, Agent Teams teammates (`spawn_teammate`), and native `present` file-delivery cards all work together—and if your profile already loads DSH's official Agent Teams bundle or your own memory/MCP tools, Super Agent coexists cleanly without clobbering them.
+
+Each task defaults to up to **5** extra division sessions, and you can raise or lower that limit freely (no hardcoded cap, with paginated slot browsing). Assign a specific provider and model per slot if you like—say, a stronger reasoning model for planning/review and a faster model for test runs—or **leave slots blank to inherit the exact model your main chat is using**.
 
 <p align="center">
-  <img src="assets/multi-session-collab.jpg" alt="Independent Multi-Session Divisions, Peer Collaboration, and Independent Review" width="880">
+  <img src="assets/multi-session-collab.jpg" alt="Multi-Session Divisions, Peer Collaboration, and Independent Review" width="880">
 </p>
 
 ---
 
-## How Work Moves End to End
+## Guardrails That Keep Multi-Agent Runs From Going Sideways
 
 <p align="center">
   <img src="assets/architecture-flow.svg" alt="Super Agent Workflow Architecture" width="940">
 </p>
 
-- **Intake.** Workspace chats launch tasks directly. Configured external sources translate incoming messages into events carrying conversation or thread identifiers. Based on code-enforced policy, ticket linkage, and authorization scope, the runtime decides whether to continue existing work, enter evaluation, or stay quiet. External messages or web pages cannot escalate permissions.
-- **Division & Collaboration.** The coordinator persists work items, dependencies, and owners in local SQLite. Members keep independent contexts and can message peers directly, publish splittable work items, claim open items from other members, and submit deliverables back to the original owner.
-- **Verification & Review.** Code work items require controlled test credentials bound to the current deliverable version (rejecting missing results, forged passes, stale credentials, and manual acceptance on code items). Documentation and research items can record explicit manual acceptance notes. When independent review is enabled, authors cannot self-approve and review findings trigger up to 3 rework rounds.
-- **Context Relay.** Long tasks support automatic context compression and generational session handover (`r1 → r2 → r3`) across main, ticket worker, subagent, and division sessions at a configurable threshold (**60%** by default), with live follow-up routing from older windows.
-- **Outbound Delivery & Crash Recovery.** The outbox persists pending, sent, and dropped receipts. Speculative drafts wait for explicit user confirmation or revocation; while paused or offline, drafts stay pending and settle strictly from authoritative outbox receipts (sending at most once on recovery). `v0.4.2` adds PID-aware state-directory locking that never deletes a live instance's lock while safely reclaiming verified orphaned locks immediately after a Windows forced termination.
+Spawning multiple sessions is the easy part; keeping them reliable is where things usually break. A few guardrails are enforced in code:
+
+- **No self-rubber-stamping on code changes.** Code work items must attach controlled test results bound to the delivered revision—trying to bypass tests with manual acceptance is rejected (only docs and research items allow manual sign-off). When independent review is enabled, authors cannot approve their own work, and a read-only reviewer can send changes back for up to 3 rework rounds.
+- **Automatic context handoff at 60%.** When a main chat, ticket worker, subagent, or division reaches the configured context threshold (**60%** by default), it distills intent, constraints, and latest progress into a fresh generation (`r1 → r2 → r3`). Follow-up messages sent to an older window are automatically routed to the active generation.
+- **Responsive workers.** Long-running worker shell commands move to background jobs after 5 seconds so they don't block incoming updates, and large-tree file search uses top-level sampling with a 60-second budget.
+- **Scoped intake, deduplicated replies, and crash recovery.** External sources pass through code-level allowlists and scoped permissions first so untrusted comments or web pages cannot escalate access. Outbound replies go through a durable SQLite outbox with draft confirmation and deduplication, and PID-aware state locking protects live instances while safely recovering right away after a forced Windows restart.
 
 <p align="center">
-  <img src="assets/context-relay-engine.jpg" alt="60% Threshold Lossless Context Relay Engine" width="880">
+  <img src="assets/context-relay-engine.jpg" alt="60% Context Relay Engine" width="880">
 </p>
 
 ---
 
-## Entrypoints & Prerequisites
+## Supported Entrypoints
 
-| Entrypoint | Prerequisites |
+| Entrypoint | What you need |
 |---|---|
-| **DSH Workspace Chat** | Configure a working model connection and pick the auto-division preset inside the target workspace |
-| **GitHub** | Connect the target repository with credentials (`gh` config or `GH_TOKEN` / read-only `hosts.yml` fallback), watched scope, and permitted actions (supports `@` mentions in Issue/PR titles and bodies) |
-| **Personal QQ, WeChat, WeCom** | Use a compatible OneBot gateway, log in and configure event/message endpoints (supports scoped reply lookup, image attachments, and inbound health checks to catch stalled intake) |
-| **Official QQ Bot** | Configure Tencent Open Platform bot credentials within the bot's authorized scope |
-| **Feishu, Gmail / Email** | Configure bot (supports `post` rich text and embedded images) or mailbox authorization; email uses IMAP for intake and SMTP for sending |
+| **DSH Workspace Chat** | Any working model connection—works immediately without configuring external channels |
+| **GitHub** | Target repo + credentials (uses native `gh` auth with automatic fallback to `GH_TOKEN` / `GITHUB_TOKEN` or read-only `hosts.yml`; supports `@` mentions in Issue/PR titles and bodies) |
+| **Personal QQ / WeChat / WeCom** | A compatible OneBot bridge; supports quoted-message lookup, image attachments, and inbound health checks so stalled bridges don't look silently green |
+| **Official QQ Bot** | Tencent Open Platform bot credentials within its authorized scope |
+| **Feishu & Email (incl. Gmail)** | Feishu via `lark-cli` (supports `post` rich text, images, and clear `not_configured` setup diagnostics); email via standard IMAP + SMTP |
 
 ---
 
-## Installation & First Run
+## Installation
 
-### Option 1: One-Line Installer (Dynamic Release Resolution + SHA-256 Check)
+### One-Line Installer (Recommended)
+
+Resolves the latest release dynamically, verifies SHA-256, and backs up + upgrades an existing `superagent` profile in place without wiping your config or other plugins.
 
 **Windows (PowerShell):**
 ```powershell
@@ -81,39 +94,36 @@ irm https://xyt071024.github.io/dsh-superagent-cn/install.ps1 | iex
 curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 ```
 
-### Option 2: Zero-Dependency Bundled Archives or Standalone Plugin ([v0.4.2 Release](https://github.com/xyt071024/dsh-superagent-cn/releases/latest))
+### Zero-Dependency Bundles or Standalone Plugin ([Releases](https://github.com/xyt071024/dsh-superagent-cn/releases/latest))
 
-| Target Environment | Release Asset | Start / Install |
+| Platform | Asset | Start / Install |
 |---|---|---|
-| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.2.zip` | Extract and run `start.cmd` |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.2.zip` | Extract and run `./start.sh` |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.2.zip` | Extract and run `./start.sh` |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.2.zip` | Extract and run `./start.sh` |
-| **Existing Compatible DSH Profile** | `Super-Agent-Plugin-v0.4.2.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.2.tgz` |
+| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.3.zip` | Extract and run `start.cmd` |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.3.zip` | Extract and run `./start.sh` |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.3.zip` | Extract and run `./start.sh` |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.3.zip` | Extract and run `./start.sh` |
+| **Existing DSH Profile (plugin only)** | `Super-Agent-Plugin-v0.4.3.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.3.tgz` |
 
-### First-Run Steps
-
-1. Extract the bundle for your platform and run `start.cmd` (Windows) or `./start.sh` (Linux/macOS), then open the local URL printed by the launcher. Existing profiles are backed up and upgraded in place while preserving your `cordis.patch.yml` and other plugins. See the [Install Guide](https://xyt071024.github.io/dsh-superagent-cn/en/install.html).
-2. Configure your model connection first, then review **Superagent → Settings** (Routing & Models, Context & Budget).
-3. Try a read-only parallel task first before connecting external accounts.
+For a smooth first run, connect a model, check **Superagent → Settings** for division limits and daily token budget, and test on a small read-only audit task before wiring up external accounts. See the [Install Guide](https://xyt071024.github.io/dsh-superagent-cn/en/install.html) for details.
 
 ---
 
-## v0.4.2 Verification & Known Boundaries
+## Honest Scope & Known Boundaries
 
-- **Automated & Cross-Platform CI**:
-  - **Windows Local Vitest (81 files)**: `1,386 passed | 0 failed | 15 skipped` (15 POSIX service-script specs run in Linux CI);
-  - **Linux CI Vitest (81 files)**: `1,399 passed | 0 failed | 2 skipped`;
-  - **Historical Acceptance Suites (41–50, 8 files)**: `37 passed | 0 failed`;
-  - **Packaging & Preflight**: `unix-bundle` `2/2`, strict `windows-bundle` `2/2 (0 skipped)`, `profile-bootstrap-selftest` `8/8`, `test_release_preflight.py` `1/1`, `release_preflight.py` **0 issues** across all 5 assets.
-- **Isolated Windows Bundle Lifecycle**: Verified fresh boot, missing-plugin repair, lossless upgrade, HTTP 200 management API, live-instance lock guard (`ELOCKED` without deleting live locks), and forced-termination restart recovery at **0s / 5s / 35s / 60s**.
-- **Scope Not Yet Verified on Real Hardware/Accounts**: Live commercial API key throughput, real-account send/receive across external channels, physical Linux/macOS desktop install/rollback, cloud offline continuation, cross-month memory, and autonomous external watchdogs are outside this release's verified guarantees. See each [GitHub Release](https://github.com/xyt071024/dsh-superagent-cn/releases/latest) for details.
+Every release runs full cross-platform automated suites, CI checks, security/privacy preflight scans, and isolated Windows full-lifecycle + real DSH host verification (including coexistence with DSH's official Agent Teams bundle). Exact test counts and SHA-256 checksums live in each [GitHub Release](https://github.com/xyt071024/dsh-superagent-cn/releases/latest).
+
+A few boundaries worth knowing upfront:
+
+- **Throughput follows your model provider.** Super Agent orchestrates parallel sessions, but actual speed and concurrency caps depend on your API keys and provider rate limits.
+- **External bridges and accounts are still yours to configure.** If a third-party OneBot client stops delivering private-message events, Super Agent flags the inbound stall but cannot patch the external client's hook; Feishu bot credentials and email app passwords also need to be provisioned on their respective platforms.
+- **Physical machine coverage.** Isolated bundle lifecycle checks run on Windows and full test suites run on both Windows and Linux CI; physical macOS/Linux desktop upgrade/rollback and sustained commercial-key load testing should be verified in your own setup.
+- **Out of scope:** Offline cloud continuation, cross-month persistent memory stores, and autonomous external watchdogs are not part of this plugin.
 
 ---
 
-## Origin & License
+## Credits & License
 
-Built on the public Super-agent prototype from the DeepSeek Harness team and independently maintained by the community under the [MIT License](LICENSE).
+Built on the open-source prototype [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) (MIT) by the DeepSeek Harness team, independently maintained by the community.
 
-- **Upstream Prototype**: [deepseek-ai/dsh-superagent-prototype](https://github.com/deepseek-ai/dsh-superagent-prototype) (MIT)
+- **License**: [MIT License](LICENSE)
 - **Repository**: [xyt071024/dsh-superagent-cn](https://github.com/xyt071024/dsh-superagent-cn)

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Super Agent v0.4.2 · Autonomous Multi-Session Orchestrator for DeepSeek Harness</title>
+<title>Super Agent v0.4.3 · Multi-Session Division &amp; Background Tickets for DeepSeek Harness</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="logo">◆</span>
       <span class="brand-name">Super Agent</span>
-      <span class="brand-sub">v0.4.2 · for DeepSeek Harness</span>
+      <span class="brand-sub">v0.4.3 · for DeepSeek Harness</span>
     </div>
 
     <nav class="lang-switch" aria-label="Language">
@@ -27,48 +27,48 @@
 <main>
 
 <section class="hero">
-  <h1>Workspace Chat, External Channels, and Multi-Session Engineering in One Agent</h1>
+  <h1>Multi-session task splitting and background tickets for DeepSeek Harness</h1>
   <p class="hero-sub">
-    Assign complex work from a main chat, let independent division sessions run parallel parts with per-slot model routing, enforce real test verification and independent review, and rely on 60% lossless context relay, Outbox-authoritative delivery, and PID-aware crash recovery.
+    Drop a multi-part task into your main chat: Super Agent splits separable work into independent openable chats in the same workspace sidebar, requires real test evidence and read-only review for code changes, hands off context automatically at 60%, and works out of the box without configuring external channels first.
   </p>
   <div class="hero-actions">
-    <a href="install.html" class="btn btn-primary">Install v0.4.2</a>
-    <a href="../docs/en/01-overview.html" class="btn btn-ghost">Read Documentation</a>
+    <a href="install.html" class="btn btn-primary">Install v0.4.3</a>
+    <a href="../docs/en/01-overview.html" class="btn btn-ghost">Read Docs</a>
     <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest" class="btn btn-ghost">GitHub Releases</a>
     <a href="https://github.com/xyt071024/dsh-superagent-cn" class="btn btn-ghost">Repository</a>
   </div>
   <p style="margin-top:2rem;text-align:center;">
-    <img src="../assets/hero-cover.jpg" alt="Super Agent v0.4.2 Overview" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
+    <img src="../assets/hero-cover.jpg" alt="Super Agent v0.4.3 Overview" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
   </p>
 </section>
 
 <section class="cards">
   <div class="card">
-    <div class="card-icon">⇄</div>
-    <h3>7-Channel Intake &amp; Code Gate</h3>
-    <p>Unifies DSH workspace chat, GitHub, Feishu, Personal QQ, Official QQBot, WeChat, WeCom, and IMAP/SMTP Mail (Gmail) behind allowlist gates, semantic checks, and scoped credentials.</p>
-  </div>
-  <div class="card">
     <div class="card-icon">⋔</div>
-    <h3>Elastic Divisions &amp; Models</h3>
-    <p>Defaults to 5 independent division sessions per task (freely adjustable with no fixed cap, paginated UI, sparse storage), per-slot model overrides or strict task-start model inheritance, plus peer coordination.</p>
+    <h3>Real sidebar chats, per-slot models</h3>
+    <p>Small requests stay in your current chat. Bigger tasks open independent sessions in the same workspace (default limit 5, freely adjustable). Pin a model per slot, or leave slots blank to inherit your main chat's active model.</p>
   </div>
   <div class="card">
     <div class="card-icon">✓</div>
-    <h3>Mandatory Code Checks &amp; Review</h3>
-    <p>Code work items reject manual acceptance and require managed test evidence bound to the delivered revision; read-only independent reviewers forbid self-review and guide up to 3 rework rounds.</p>
+    <h3>Real test gates &amp; non-author review</h3>
+    <p>Code work items require controlled test evidence for the current revision and reject manual-acceptance shortcuts. With independent review enabled, authors cannot self-approve and reviewers can trigger up to 3 rework rounds.</p>
   </div>
   <div class="card">
     <div class="card-icon">↻</div>
-    <h3>60% Relay &amp; Instant Crash Recovery</h3>
-    <p>All session roles hand over cleanly at 60% context (r1→r2→r3); speculative drafts track authoritative Outbox receipts; v0.4.2 PID-aware state locking protects live instances and recovers at 0s after hard-kill.</p>
+    <h3>60% context handoff &amp; crash recovery</h3>
+    <p>Every session role rolls over cleanly at 60% context (r1→r2→r3) with follow-ups routed automatically from older windows. PID-aware state locking protects live instances and recovers right away after a forced Windows restart.</p>
+  </div>
+  <div class="card">
+    <div class="card-icon">⇄</div>
+    <h3>Optional multi-channel intake</h3>
+    <p>Connect GitHub, Feishu, personal QQ / WeChat / WeCom (OneBot), official QQ Bot, or IMAP/SMTP mail whenever you need background triage—behind code allowlists, deduplicated Outbox delivery, and clean coexistence with host Agent Teams &amp; user plugins.</p>
   </div>
 </section>
 
 <section class="doc-index">
-  <h2>Start from a Task: Parallel Collaboration</h2>
+  <h2>One main chat, parallel workspace sessions</h2>
   <p class="section-note">
-    Select the Super Agent preset in your DSH workspace to split complex tasks into real openable division chats in the same sidebar while keeping simple tasks in the current chat with zero extra overhead.
+    Switch your DSH workspace chat to the Super Agent auto-division preset and start right away—no external accounts required. Jump into any division session to steer it directly, or stay in the main chat for the consolidated summary.
   </p>
   <p style="margin:1rem 0;text-align:center;">
     <img src="../assets/multi-session-collab.jpg" alt="Multi-Session Collaboration & Independent Review" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
@@ -76,59 +76,57 @@
 </section>
 
 <section class="doc-index">
-  <h2>Architecture Flow &amp; Context Relay</h2>
+  <h2>Workflow &amp; 60% Context Relay</h2>
   <p style="margin:1rem 0;text-align:center;">
-    <img src="../assets/architecture-flow.svg" alt="Super Agent v0.4.2 Architecture" style="max-width:100%;border-radius:12px;">
+    <img src="../assets/architecture-flow.svg" alt="Super Agent v0.4.3 Architecture" style="max-width:100%;border-radius:12px;">
   </p>
   <p style="margin:1.25rem 0 0;text-align:center;">
-    <img src="../assets/context-relay-engine.jpg" alt="60% Lossless Context Relay Engine" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
+    <img src="../assets/context-relay-engine.jpg" alt="60% Context Relay Engine" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
   </p>
 </section>
 
 <section class="doc-index">
-  <h2>Getting Started</h2>
+  <h2>Install v0.4.3</h2>
   <ol class="toc">
-    <li><a href="install.html"><span class="num">→</span><span class="title">Install &amp; Lossless Upgrade (v0.4.2)</span><span class="desc">One-line installer, zero-dependency platform ZIPs, and standalone plugin</span></a></li>
+    <li><a href="install.html"><span class="num">→</span><span class="title">Install &amp; Lossless Upgrade (v0.4.3)</span><span class="desc">One-line installer with SHA-256 verification, 4 zero-dependency platform ZIPs, and standalone plugin</span></a></li>
   </ol>
 </section>
 
 <section class="doc-index">
   <h2>Documentation</h2>
   <ol class="toc">
-    <li><a href="../docs/en/01-overview.html"><span class="num">01</span><span class="title">Positioning and core concepts</span><span class="desc">What it is, three-layer authorization, design philosophy</span></a></li>
-    <li><a href="../docs/en/02-flow.html"><span class="num">02</span><span class="title">Complete task flow</span><span class="desc">Every step from incoming message to reply</span></a></li>
-    <li><a href="../docs/en/03-collaboration.html"><span class="num">03</span><span class="title">Multi-session collaboration</span><span class="desc">How tasks split, coordinate, and run independent reviews</span></a></li>
+    <li><a href="../docs/en/01-overview.html"><span class="num">01</span><span class="title">Positioning and core concepts</span><span class="desc">Why it exists and how three-layer permissions work</span></a></li>
+    <li><a href="../docs/en/02-flow.html"><span class="num">02</span><span class="title">Complete task flow</span><span class="desc">Every step from incoming request to final reply</span></a></li>
+    <li><a href="../docs/en/03-collaboration.html"><span class="num">03</span><span class="title">Multi-session collaboration</span><span class="desc">Splitting tasks, peer coordination, and independent review</span></a></li>
     <li><a href="../docs/en/04-settings.html"><span class="num">04</span><span class="title">Settings UI design</span><span class="desc">Routing, model slots, budgets, and policy groups</span></a></li>
-    <li><a href="../docs/en/05-sources.html"><span class="num">05</span><span class="title">Sources and stability</span><span class="desc">Seven entry points and connection resilience</span></a></li>
+    <li><a href="../docs/en/05-sources.html"><span class="num">05</span><span class="title">Sources and stability</span><span class="desc">Channel setup and connection diagnostics</span></a></li>
     <li><a href="../docs/en/06-proxy.html"><span class="num">06</span><span class="title">Proxy architecture</span><span class="desc">Three layers and switching strategy</span></a></li>
-    <li><a href="../docs/en/07-evolution.html"><span class="num">07</span><span class="title">Self-evolution</span><span class="desc">Versioned prompts, skills, and safe overrides</span></a></li>
-    <li><a href="../docs/en/08-cost.html"><span class="num">08</span><span class="title">Cost control</span><span class="desc">Zero extra sessions for simple work and daily token caps</span></a></li>
+    <li><a href="../docs/en/07-evolution.html"><span class="num">07</span><span class="title">Prompts &amp; skills</span><span class="desc">Versioned prompt overrides and bundled skills</span></a></li>
+    <li><a href="../docs/en/08-cost.html"><span class="num">08</span><span class="title">Cost control</span><span class="desc">Zero extra sessions for simple tasks and daily token caps</span></a></li>
     <li><a href="../docs/en/09-deployment.html"><span class="num">09</span><span class="title">Deployment</span><span class="desc">Profile bootstrap, self-inspection, and service scripts</span></a></li>
   </ol>
 </section>
 
 <section class="quickfacts">
-  <h2>v0.4.2 At a Glance</h2>
+  <h2>v0.4.3 At a Glance</h2>
   <table>
     <tr><th>Item</th><th>Detail</th></tr>
-    <tr><td>Deliverables</td><td>One-line scripts (<code>install.ps1</code> / <code>install.sh</code>) / Standalone plugin (<code>.tgz</code>) / 4 zero-dependency platform ZIPs</td></tr>
-    <tr><td>Division Sessions</td><td>Default allowance of <strong>5</strong> per task in the originating workspace sidebar, freely adjustable with full pagination, sparse overrides, and strict origin-window model inheritance</td></tr>
-    <tr><td>Verification &amp; Peer Flow</td><td>Code/default/config items reject <code>manual_acceptance</code> across create, publish, merge, and legacy SQLite rows; peer messaging, atomic claiming/merging, and non-author review</td></tr>
-    <tr><td>Outbox &amp; Crash Recovery</td><td><code>SpeculativeDraft</code> strictly aligns with authoritative Outbox receipts; <code>v0.4.2</code> PID-aware state lock guards live instances and reclaims orphaned locks at 0s / 5s / 35s / 60s on Windows</td></tr>
-    <tr><td>Concurrency &amp; Relay</td><td>3 concurrent tickets + 1 reserved slot for human follow-ups; 60% generational context relay across orchestrator, worker, subagent, and division sessions</td></tr>
-    <tr><td>Review &amp; Bundled Skills</td><td>Up to 3-round read-only independent review + 14 bundled skills + <code>orchestrator_division_todo</code> + <code>scripts/benchmark-throughput.mjs</code></td></tr>
-    <tr><td>Verification Gate</td><td>Windows Vitest <strong>1,386</strong> passed (0 failed, 15 POSIX skipped); Linux CI Vitest <strong>1,399</strong> passed (0 failed, 2 skipped); <strong>37/37</strong> acceptance tests; strict bundle checks <strong>0 skipped</strong>; <strong>0</strong> preflight findings</td></tr>
+    <tr><td>Distribution</td><td>One-line installers (<code>install.ps1</code> / <code>install.sh</code>), standalone plugin (<code>.tgz</code>), and 4 bundled platform ZIPs with Node + DSH</td></tr>
+    <tr><td>Workspace Auto-Division</td><td>Works out of the box without external channel setup; defaults to <strong>5</strong> openable sidebar sessions per task (freely adjustable), blank slots inherit the active chat model</td></tr>
+    <tr><td>Coexistence &amp; Tooling</td><td>Auto-detects root Agent Teams bundles to avoid duplicate registration, keeps profile-level user extension tools, mounts <code>present</code> delivery cards, 5s auto-backgrounding shell, 60s sampled search</td></tr>
+    <tr><td>Code Gates &amp; Review</td><td>Rejects manual acceptance on code items; independent read-only review with up to 3 rework rounds</td></tr>
+    <tr><td>Context &amp; Recovery</td><td>60% generational context relay (<code>r1 → r2 → r3</code>), durable SQLite Outbox deduplication, and PID-aware state locking</td></tr>
     <tr><td>Origin &amp; License</td><td>Community-maintained extension of <a href="https://github.com/deepseek-ai/dsh-superagent-prototype">deepseek-ai/dsh-superagent-prototype</a> · MIT License</td></tr>
   </table>
   <div class="callout">
-    <p><strong>Honest verification scope:</strong> Automated cross-platform CI, security preflight, and isolated Windows bundle full-lifecycle checks (fresh install, in-place upgrade, live-instance lock guard, hard-kill 0/5/35/60s restarts) are verified. Live commercial LLM throughput, real external channel accounts, and physical Linux/macOS desktop runs should be verified in your target setup; offline cloud continuation, cross-month memory, and independent watchdog auto-remediation are out of scope.</p>
+    <p><strong>Honest scope:</strong> Every release passes cross-platform automated suites, security preflight, isolated Windows bundle lifecycle checks, and live DSH host verification (including official Agent Teams coexistence). Real throughput depends on your model API limits, external bridges/credentials remain yours to configure, and offline cloud continuation or cross-month memory are out of scope.</p>
   </div>
 </section>
 
 </main>
 
 <footer>
-  <p>Super Agent v0.4.2 for DeepSeek Harness · MIT License</p>
+  <p>Super Agent v0.4.3 for DeepSeek Harness · MIT License</p>
   <p class="footer-note">Community-maintained open-source distribution built on DeepSeek Harness.</p>
 </footer>
 

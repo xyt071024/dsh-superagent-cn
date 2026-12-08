@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Super Agent v0.4.2 · DeepSeek Harness 向け自律型マルチセッション開発エージェント</title>
+<title>Super Agent v0.4.3 · DeepSeek Harness 向けマルチセッション分担＆バックグラウンド処理プラグイン</title>
 <link rel="stylesheet" href="../assets/style.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="logo">◆</span>
       <span class="brand-name">Super Agent</span>
-      <span class="brand-sub">v0.4.2 · for DeepSeek Harness</span>
+      <span class="brand-sub">v0.4.3 · for DeepSeek Harness</span>
     </div>
 
     <nav class="lang-switch" aria-label="Language">
@@ -27,108 +27,106 @@
 <main>
 
 <section class="hero">
-  <h1>チャット・外部チャネル・バックグラウンドチケットを統合するマルチセッション開発エージェント</h1>
+  <h1>DeepSeek Harness にマルチセッション自動分担とバックグラウンド処理を</h1>
   <p class="hero-sub">
-    メイン会話から複雑な開発タスクを投入し、独立して開ける複数分担セッションとスロット別モデルで並列処理。コード項目の強制テスト検証・独立レビュー・60% 無損失コンテキストリレー・Outbox 厳格同期・PID 認識クラッシュ復旧を一貫統合します。
+    1 つのチャットでは抱えきれない大きめのタスクも、メイン会話から投げるだけ。必要なぶんだけ同じワークスペースのサイドバーに独立チャットを開いて並列実行し、コード変更は実テストと独立レビューを通して回収、60% 到達で自動引き継ぎ。外部アカウント未設定のまま即使えます。
   </p>
   <div class="hero-actions">
-    <a href="install.html" class="btn btn-primary">v0.4.2 を導入</a>
-    <a href="../docs/ja/01-overview.html" class="btn btn-ghost">ドキュメントを読む</a>
+    <a href="install.html" class="btn btn-primary">v0.4.3 を導入</a>
+    <a href="../docs/ja/01-overview.html" class="btn btn-ghost">ドキュメント</a>
     <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest" class="btn btn-ghost">リリース一覧</a>
     <a href="https://github.com/xyt071024/dsh-superagent-cn" class="btn btn-ghost">GitHub リポジトリ</a>
   </div>
   <p style="margin-top:2rem;text-align:center;">
-    <img src="../assets/hero-cover.jpg" alt="Super Agent v0.4.2 Overview" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
+    <img src="../assets/hero-cover.jpg" alt="Super Agent v0.4.3 Overview" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
   </p>
 </section>
 
 <section class="cards">
   <div class="card">
-    <div class="card-icon">⇄</div>
-    <h3>7チャネル受信＆3層コードゲート</h3>
-    <p>DSH チャット、GitHub、Feishu、個人 QQ、公式 QQBot、WeChat、WeCom、IMAP/SMTP メール（Gmail 対応）を統合。コード許可リスト・意味評価・限定資格情報で外部メッセージの権限昇格を防ぎます。</p>
-  </div>
-  <div class="card">
     <div class="card-icon">⋔</div>
-    <h3>柔軟な分担セッション＆異種モデル</h3>
-    <p>既定で最大 5 つの独立分担セッション（上限撤廃・ページング・スパース保存対応）。スロット別のモデル指定や開始ウィンドウからの厳格継承、メンバー間の直接連携と動的引き受けに対応します。</p>
+    <h3>同一サイドバーで分担、モデルも自由</h3>
+    <p>軽い依頼は今の会話で即完了。重い作業だけサイドバーに独立チャットを開きます（既定上限 5・自由に拡張可能）。スロット別にモデルを指定でき、空欄なら開始時のメイン会話と同じモデルを引き継ぎます。</p>
   </div>
   <div class="card">
     <div class="card-icon">✓</div>
-    <h3>コード強制テスト＆独立レビュー</h3>
-    <p>コード作業項目の手動検収バイパスを禁止し、納品版に対応するテスト証跡を必須化。独立レビュー有効時は作成者の自己承認を防ぎ、最大 3 ラウンドの差し戻しを実行します。</p>
+    <h3>実テスト必須＆作成者の自己レビュー禁止</h3>
+    <p>コード系の作業項目は当該版のテスト実行証跡が必須で、手動検収への抜け道を拒否します。独立レビュー有効時は読み取り専用セッションが最大 3 ラウンドまで差し戻せます。</p>
   </div>
   <div class="card">
     <div class="card-icon">↻</div>
-    <h3>60% リレー＆強制終了即時復旧</h3>
-    <p>全役割が 60% 到達で新世代セッション（r1→r2→r3）へ引き継ぎ。ドラフト状態を Outbox 受領結果に厳格同期し、v0.4.2 の PID 認識ロックが稼働インスタンスを保護しつつ Windows 強制終了後 0 秒で復旧します。</p>
+    <h3>60% 自動リレー＆強制終了からの復旧</h3>
+    <p>全ロールが 60% 到達で新世代セッション（r1→r2→r3）へ引き継ぎ、旧ウィンドウへの追撃も自動転送。PID 認識ロックで稼働インスタンスを守りつつ Windows 強制終了後もすぐ復旧します。</p>
+  </div>
+  <div class="card">
+    <div class="card-icon">⇄</div>
+    <h3>必要なときだけ外部チャネル連携</h3>
+    <p>GitHub・Feishu・個人 QQ / WeChat / WeCom（OneBot）・公式 QQ Bot・IMAP/SMTP メールに対応。コード許可リストと Outbox 二重送信防止を備え、公式 Agent Teams や手元の拡張ツールとも衝突せず共存します。</p>
   </div>
 </section>
 
 <section class="doc-index">
-  <h2>タスクから始める並列協調</h2>
+  <h2>メイン会話から並列ワークスペースへ</h2>
   <p class="section-note">
-    DSH ワークスペースで Super Agent プリセットを選ぶと、複雑な依頼は同一サイドバーで個別に開ける分担会話に展開され、単純な依頼は追加セッションなしでそのまま完了します。
+    DSH ワークスペースで Super Agent 自動分担プリセットを選ぶだけ。外部チャネル未設定でもすぐ使え、途中で各分担チャットへ入って指示を足すこともできます。
   </p>
   <p style="margin:1rem 0;text-align:center;">
-    <img src="../assets/multi-session-collab.jpg" alt="マルチセッション分担・動的連携・独立レビュー" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
+    <img src="../assets/multi-session-collab.jpg" alt="マルチセッション分担・連携・独立レビュー" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
   </p>
 </section>
 
 <section class="doc-index">
-  <h2>アーキテクチャ＆コンテキストリレー</h2>
+  <h2>ワークフロー＆60% コンテキストリレー</h2>
   <p style="margin:1rem 0;text-align:center;">
-    <img src="../assets/architecture-flow.svg" alt="Super Agent v0.4.2 Architecture" style="max-width:100%;border-radius:12px;">
+    <img src="../assets/architecture-flow.svg" alt="Super Agent v0.4.3 Architecture" style="max-width:100%;border-radius:12px;">
   </p>
   <p style="margin:1.25rem 0 0;text-align:center;">
-    <img src="../assets/context-relay-engine.jpg" alt="60% 無損失コンテキストリレーエンジン" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
+    <img src="../assets/context-relay-engine.jpg" alt="60% コンテキストリレー" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
   </p>
 </section>
 
 <section class="doc-index">
-  <h2>はじめに</h2>
+  <h2>導入方法（v0.4.3）</h2>
   <ol class="toc">
-    <li><a href="install.html"><span class="num">→</span><span class="title">導入と無損失アップグレード（v0.4.2）</span><span class="desc">ワンライナー導入、4 プラットフォーム同梱 ZIP、単体プラグイン</span></a></li>
+    <li><a href="install.html"><span class="num">→</span><span class="title">導入と無損失アップグレード（v0.4.3）</span><span class="desc">SHA-256 検証付きワンライナー、Node+DSH 同梱 4 プラットフォーム ZIP、単体プラグイン</span></a></li>
   </ol>
 </section>
 
 <section class="doc-index">
   <h2>ドキュメント目次</h2>
   <ol class="toc">
-    <li><a href="../docs/ja/01-overview.html"><span class="num">01</span><span class="title">位置づけと中核概念</span><span class="desc">何であるか、3層権限、設計思想</span></a></li>
-    <li><a href="../docs/ja/02-flow.html"><span class="num">02</span><span class="title">タスクフロー全体</span><span class="desc">メッセージ受信から返信までの全ステップ</span></a></li>
+    <li><a href="../docs/ja/01-overview.html"><span class="num">01</span><span class="title">位置づけと中核概念</span><span class="desc">開発の背景と 3 層権限の考え方</span></a></li>
+    <li><a href="../docs/ja/02-flow.html"><span class="num">02</span><span class="title">タスクフロー全体</span><span class="desc">受信から返信までのステップ</span></a></li>
     <li><a href="../docs/ja/03-collaboration.html"><span class="num">03</span><span class="title">マルチセッション協調</span><span class="desc">分割・連携・独立レビューの仕組み</span></a></li>
-    <li><a href="../docs/ja/04-settings.html"><span class="num">04</span><span class="title">設定 UI 設計</span><span class="desc">ルーティング・モデルスロット・予算設定</span></a></li>
-    <li><a href="../docs/ja/05-sources.html"><span class="num">05</span><span class="title">ソースと安定性</span><span class="desc">7つの入口と接続維持の方法</span></a></li>
-    <li><a href="../docs/ja/06-proxy.html"><span class="num">06</span><span class="title">プロキシ設計</span><span class="desc">3層構成と切り替え戦略</span></a></li>
-    <li><a href="../docs/ja/07-evolution.html"><span class="num">07</span><span class="title">自己進化</span><span class="desc">プロンプトとスキルの安全な版管理</span></a></li>
+    <li><a href="../docs/ja/04-settings.html"><span class="num">04</span><span class="title">設定 UI 設計</span><span class="desc">分担上限・モデルスロット・予算設定</span></a></li>
+    <li><a href="../docs/ja/05-sources.html"><span class="num">05</span><span class="title">ソースと安定性</span><span class="desc">各チャネルの導入と接続診断</span></a></li>
+    <li><a href="../docs/ja/06-proxy.html"><span class="num">06</span><span class="title">プロキシ設計</span><span class="desc">3 層構成と切り替え戦略</span></a></li>
+    <li><a href="../docs/ja/07-evolution.html"><span class="num">07</span><span class="title">プロンプト＆スキル管理</span><span class="desc">版管理とカスタマイズ</span></a></li>
     <li><a href="../docs/ja/08-cost.html"><span class="num">08</span><span class="title">コスト管理</span><span class="desc">日次トークン予算と効率的なセッション運用</span></a></li>
-    <li><a href="../docs/ja/09-deployment.html"><span class="num">09</span><span class="title">デプロイ</span><span class="desc">ブートストラップ・自己診断・サービス運用</span></a></li>
+    <li><a href="../docs/ja/09-deployment.html"><span class="num">09</span><span class="title">デプロイ</span><span class="desc">ブートストラップ・自己診断・常駐運用</span></a></li>
   </ol>
 </section>
 
 <section class="quickfacts">
-  <h2>v0.4.2 概要</h2>
+  <h2>v0.4.3 のポイント</h2>
   <table>
     <tr><th>項目</th><th>内容</th></tr>
-    <tr><td>配布形態</td><td>ワンライナー（<code>install.ps1</code> / <code>install.sh</code>） / 単体プラグイン（<code>.tgz</code>） / Node+DSH 同梱 4 プラットフォーム版（<code>.zip</code>）</td></tr>
-    <tr><td>分担セッション</td><td>既定 <strong>5</strong>（同一ワークスペースに独立表示・上限撤廃・全ページ到達＆スパース保存・開始ウィンドウのモデルを厳格継承）</td></tr>
-    <tr><td>検証と協調機能</td><td>コード系作業項目の <code>manual_acceptance</code> を全経路で拒否；メンバー直接通信・動的タスク引き受け・オーナーマージ・独立レビュー回避</td></tr>
-    <tr><td>配信＆クラッシュ復旧</td><td><code>SpeculativeDraft</code> を Outbox 受領結果に厳格同期；<code>v0.4.2</code> の PID 認識ロックが稼働インスタンスを保護し Windows 強制終了後 0s/5s/35s/60s で安全復旧</td></tr>
-    <tr><td>並行数＆リレー</td><td>既定 3 チケット + 人間の追撃用に 1 枠を予約；全役割で 60% 到達時に世代交代リレー（<code>r1 → r2 → r3</code>）</td></tr>
-    <tr><td>レビュー＆測定</td><td>最大 3 ラウンドの独立レビュー + 内蔵 14 スキル + <code>orchestrator_division_todo</code> + <code>scripts/benchmark-throughput.mjs</code></td></tr>
-    <tr><td>品質検証</td><td>Windows Vitest <strong>1,386</strong> 件合格（0 失敗、15 件 POSIX スキップ）；Linux CI Vitest <strong>1,399</strong> 件合格（0 失敗、2 件スキップ）；独立検収 <strong>37/37</strong> 件；厳格バンドル検証 <strong>0 スキップ</strong>；プリフライト <strong>0 件</strong></td></tr>
+    <tr><td>配布形態</td><td>ワンライナー（<code>install.ps1</code> / <code>install.sh</code>）、単体プラグイン（<code>.tgz</code>）、Node+DSH 同梱 4 プラットフォーム版（<code>.zip</code>）</td></tr>
+    <tr><td>自動分担チャット</td><td>外部チャネル未設定のまま即利用可能。既定上限 <strong>5</strong>（自由に調整可）、空欄スロットは開始チャットの使用モデルを継承</td></tr>
+    <tr><td>共存＆ツール改善</td><td>ルート Agent Teams 拡張の自動検知で重複登録を回避、プロファイル拡張ツールを保持、<code>present</code> 納品カード搭載、5 秒自動バックグラウンド化＆60 秒サンプリング検索</td></tr>
+    <tr><td>テスト門番＆レビュー</td><td>コード項目の手動検収を禁止、独立読み取り専用レビューで最大 3 ラウンド差し戻し</td></tr>
+    <tr><td>コンテキスト＆復旧</td><td>全ロール 60% 世代リレー（<code>r1 → r2 → r3</code>）、SQLite Outbox 重複防止、PID 認識ロック</td></tr>
     <tr><td>出自とライセンス</td><td><a href="https://github.com/deepseek-ai/dsh-superagent-prototype">deepseek-ai/dsh-superagent-prototype</a> を基盤にコミュニティ保守 · MIT License</td></tr>
   </table>
   <div class="callout">
-    <p><strong>検証範囲の明示：</strong>クロスプラットフォーム自動テスト、セキュリティ検査、Windows 隔離パッケージ全周期（新規導入・無損失アップグレード・稼働ロック保護・強制終了 0/5/35/60 秒復旧）を検証済みです。実商用モデルでのスループット、外部 7 チャネルの実アカウント送受信、Linux / macOS 実機デスクトップ起動は各実環境でご確認ください。</p>
+    <p><strong>あらかじめお伝えしたい範囲：</strong>クロスプラットフォーム自動テスト、セキュリティ検査、Windows 分離パッケージ検証および実 DSH 宿主（公式 Agent Teams 共存含む）で検証済みです。実スループットは利用モデルの制限に依存し、外部ブリッジやアカウント認証は各環境でご用意ください。クラウド常時継続や月跨ぎ長期記憶は対象外です。</p>
   </div>
 </section>
 
 </main>
 
 <footer>
-  <p>Super Agent v0.4.2 for DeepSeek Harness · MIT License</p>
+  <p>Super Agent v0.4.3 for DeepSeek Harness · MIT License</p>
   <p class="footer-note">DeepSeek Harness 上に構築されたコミュニティ版オープンソース配布物です。</p>
 </footer>
 

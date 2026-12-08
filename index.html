@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Super Agent v0.4.2 · DeepSeek Harness 全天候多会话自治工程智能体</title>
+<title>Super Agent v0.4.3 · DeepSeek Harness 多会话分工与后台工单插件</title>
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="logo">◆</span>
       <span class="brand-name">Super Agent</span>
-      <span class="brand-sub">v0.4.2 · for DeepSeek Harness</span>
+      <span class="brand-sub">v0.4.3 · for DeepSeek Harness</span>
     </div>
 
     <nav class="lang-switch" aria-label="Language">
@@ -27,48 +27,48 @@
 <main>
 
 <section class="hero">
-  <h1>工作区聊天、外部渠道与后台工单一体化的多会话工程智能体</h1>
+  <h1>给 DeepSeek Harness 加上多会话自动分工和后台值守</h1>
   <p class="hero-sub">
-    在一个主对话中布置复杂项目任务，让多个独立可打开的分工对话并行推进、逐槽位混配模型、强制代码实测验收与独立复查，再结合 60% 无损上下文接力、Outbox 权威回执与 PID 感知崩毁恢复，把结果干净地汇回主会话。
+    一个聊天扛不住的大需求，丢给主对话就行：需要拆活的时候，它在同一个工作区侧栏开出几个独立可点开的对话并行干，改代码必须跑真测试再过只读复查，快爆上下文了自动交棒续跑；装上就能直接用工作区自动分工，想接 GitHub、飞书、QQ、微信或邮箱再按需开。
   </p>
   <div class="hero-actions">
-    <a href="install.html" class="btn btn-primary">立即安装 v0.4.2</a>
-    <a href="docs/zh/01-overview.html" class="btn btn-ghost">阅读架构文档</a>
-    <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest" class="btn btn-ghost">下载全平台发行包</a>
+    <a href="install.html" class="btn btn-primary">安装 v0.4.3</a>
+    <a href="docs/zh/01-overview.html" class="btn btn-ghost">看文档</a>
+    <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest" class="btn btn-ghost">下载全平台包</a>
     <a href="https://github.com/xyt071024/dsh-superagent-cn" class="btn btn-ghost">GitHub 仓库</a>
   </div>
   <p style="margin-top:2rem;text-align:center;">
-    <img src="assets/hero-cover.jpg" alt="Super Agent v0.4.2 Overview" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
+    <img src="assets/hero-cover.jpg" alt="Super Agent v0.4.3 Overview" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
   </p>
 </section>
 
 <section class="cards">
   <div class="card">
-    <div class="card-icon">⇄</div>
-    <h3>七源异步接入与三层代码门禁</h3>
-    <p>统一调度 DSH 工作区聊天、GitHub、飞书、个人 QQ、官方 QQBot、微信、企业微信与 IMAP/SMTP 邮箱（含 Gmail）；代码白名单 → 语义评估 → 受控凭证包装，外部消息永远无法越权。</p>
-  </div>
-  <div class="card">
     <div class="card-icon">⋔</div>
-    <h3>弹性独立分工与异构模型槽位</h3>
-    <p>默认每任务最多 5 个独立可打开分工对话（可自由调大，无固定上限，支持分页直达与稀疏存储），逐槽位指定模型或严格继承主对话模型；支持成员定向沟通与动态补位领取。</p>
+    <h3>同工作区拆真对话，模型随你配</h3>
+    <p>小事留在当前窗口顺手做完，大活自动在侧栏拉出独立对话（默认上限 5，可随便调大）。每个槽位都能指派不同模型，留空就老老实实继承主窗口正在用的模型，绝不偷偷切模型。</p>
   </div>
   <div class="card">
     <div class="card-icon">✓</div>
-    <h3>强制代码实测验收与独立复查</h3>
-    <p>代码工作项禁止绕过走人工验收，必须提交本次交付版本的受控测试凭据；开启独立复查后作者不可自审，只读审查员可触发最多 3 轮精准返工。</p>
+    <h3>改代码必须跑真测试，不能自己打勾</h3>
+    <p>代码类工作项锁死了必须附带本轮实测凭据，想绕过走人工确认会被服务端拦截；开启独立复查后作者不能自审，只读审查员发现毛病最多打回改三轮。</p>
   </div>
   <div class="card">
     <div class="card-icon">↻</div>
-    <h3>60% 无损接力与崩毁瞬时恢复</h3>
-    <p>全角色达 60% 自动提炼意图与尾部进度切至新代会话（r1→r2→r3）；预写草稿与 Outbox 回执严格对齐；v0.4.2 新增 PID 感知状态锁，活实例绝不删锁，强杀后 0 秒即可安全重启。</p>
+    <h3>60% 自动交棒，强杀也能接回来</h3>
+    <p>无论主会话、工单还是子代理，上下文用到 60% 自动提炼进度开下一代窗口（r1→r2→r3），往旧窗口追问也会自动转过去；PID 感知锁保护活实例，Windows 强杀重启不死锁。</p>
+  </div>
+  <div class="card">
+    <div class="card-icon">⇄</div>
+    <h3>多渠道接工单，不乱越权不重发</h3>
+    <p>支持工作区聊天、GitHub、飞书、个人 QQ / 微信 / 企业微信（OneBot）、官方 QQ 机器人与 IMAP/SMTP 邮箱。代码先做白名单拦截，草稿与 Outbox 防重，和宿主官方 Agent Teams 及你的扩展工具和平共存。</p>
   </div>
 </section>
 
 <section class="doc-index">
-  <h2>从一个任务开始：多会话并行协作</h2>
+  <h2>一个聊天派活，多窗口并行推进</h2>
   <p class="section-note">
-    在 DSH 工作区选择 Super Agent 自动分工预设后，复杂需求会拆为同一工作区侧栏可分别点开的独立分工对话；你可以随时介入补充要求，也可以回到主对话统一看汇总、实测结果与复查结论。简单任务留在当前窗口，0 额外开销。
+    在 DSH 工作区把预设切到「Super Agent · 自动分工协调」，不用先配任何外部账号就能开用。你可以点进任意分工对话半路插话，也能待在主对话等测试和复查结果汇总回来。
   </p>
   <p style="margin:1rem 0;text-align:center;">
     <img src="assets/multi-session-collab.jpg" alt="多会话独立分工、动态互助与独立复查" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
@@ -76,60 +76,58 @@
 </section>
 
 <section class="doc-index">
-  <h2>全景架构与 60% 上下文接力</h2>
+  <h2>工作流与 60% 上下文接力</h2>
   <p style="margin:1rem 0;text-align:center;">
-    <img src="assets/architecture-flow.svg" alt="Super Agent v0.4.2 Architecture" style="max-width:100%;border-radius:12px;">
+    <img src="assets/architecture-flow.svg" alt="Super Agent v0.4.3 Architecture" style="max-width:100%;border-radius:12px;">
   </p>
   <p style="margin:1.25rem 0 0;text-align:center;">
-    <img src="assets/context-relay-engine.jpg" alt="60% 阈值无损上下文接力引擎" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
+    <img src="assets/context-relay-engine.jpg" alt="60% 上下文接力引擎" style="max-width:100%;border-radius:12px;border:1px solid rgba(148,163,184,0.2);">
   </p>
 </section>
 
 <section class="doc-index">
-  <h2>快速安装 v0.4.2</h2>
+  <h2>怎么装（v0.4.3）</h2>
   <ol class="toc">
-    <li><a href="install.html"><span class="num">→</span><span class="title">安装与无损升级指南（v0.4.2）</span><span class="desc">一行在线安装脚本（动态解析 + SHA-256）、四平台零依赖内置 ZIP 包与独立插件包</span></a></li>
+    <li><a href="install.html"><span class="num">→</span><span class="title">安装与无损升级指南（v0.4.3）</span><span class="desc">一键脚本（自动核对 SHA-256）、四平台自带 Node+DSH 整包、独立插件包</span></a></li>
   </ol>
 </section>
 
 <section class="doc-index">
-  <h2>文档目录</h2>
+  <h2>详细文档</h2>
   <ol class="toc">
-    <li><a href="docs/zh/01-overview.html"><span class="num">01</span><span class="title">项目定位与核心概念</span><span class="desc">它是什么、三层权限、设计哲学</span></a></li>
-    <li><a href="docs/zh/02-flow.html"><span class="num">02</span><span class="title">完整任务流程</span><span class="desc">一条消息从进来到出去的每一步</span></a></li>
-    <li><a href="docs/zh/03-collaboration.html"><span class="num">03</span><span class="title">多会话协同机制</span><span class="desc">难题怎么拆、怎么互救、怎么独立复查</span></a></li>
-    <li><a href="docs/zh/04-settings.html"><span class="num">04</span><span class="title">设置界面设计</span><span class="desc">路由、槽位模型、预算与准入字段级说明</span></a></li>
-    <li><a href="docs/zh/05-sources.html"><span class="num">05</span><span class="title">连接源与稳定性</span><span class="desc">七个入口怎么接、怎么保证不掉线</span></a></li>
-    <li><a href="docs/zh/06-proxy.html"><span class="num">06</span><span class="title">代理方案</span><span class="desc">三层架构与切换策略</span></a></li>
-    <li><a href="docs/zh/07-evolution.html"><span class="num">07</span><span class="title">自我进化机制</span><span class="desc">它怎么持续沉淀技能与优化提示词</span></a></li>
-    <li><a href="docs/zh/08-cost.html"><span class="num">08</span><span class="title">省流与成本控制</span><span class="desc">简单任务 0 额外会话与每日 Token 预算</span></a></li>
-    <li><a href="docs/zh/09-deployment.html"><span class="num">09</span><span class="title">部署与工程量</span><span class="desc">一键引导、自检与守护运行</span></a></li>
+    <li><a href="docs/zh/01-overview.html"><span class="num">01</span><span class="title">项目定位与核心概念</span><span class="desc">为什么做它、三层权限边界怎么划</span></a></li>
+    <li><a href="docs/zh/02-flow.html"><span class="num">02</span><span class="title">完整任务流程</span><span class="desc">一条需求从进来到回复走过哪几步</span></a></li>
+    <li><a href="docs/zh/03-collaboration.html"><span class="num">03</span><span class="title">多会话协同机制</span><span class="desc">大活怎么拆、怎么互助、怎么独立复查</span></a></li>
+    <li><a href="docs/zh/04-settings.html"><span class="num">04</span><span class="title">设置界面说明</span><span class="desc">分工上限、槽位模型、预算和准入规则</span></a></li>
+    <li><a href="docs/zh/05-sources.html"><span class="num">05</span><span class="title">渠道接入与排障</span><span class="desc">各渠道怎么配、掉线和停滞怎么排查</span></a></li>
+    <li><a href="docs/zh/06-proxy.html"><span class="num">06</span><span class="title">代理方案</span><span class="desc">三层代理结构与切换策略</span></a></li>
+    <li><a href="docs/zh/07-evolution.html"><span class="num">07</span><span class="title">提示词与技能管理</span><span class="desc">版本记录、自定义覆写和内置技能</span></a></li>
+    <li><a href="docs/zh/08-cost.html"><span class="num">08</span><span class="title">成本与预算控制</span><span class="desc">简单任务不开多余会话 + 每日 Token 上限</span></a></li>
+    <li><a href="docs/zh/09-deployment.html"><span class="num">09</span><span class="title">部署与运维</span><span class="desc">Profile 初始化、自检和后台常驻</span></a></li>
   </ol>
 </section>
 
 <section class="quickfacts">
-  <h2>v0.4.2 要点速览</h2>
+  <h2>v0.4.3 速览</h2>
   <table>
     <tr><th>项目</th><th>说明</th></tr>
-    <tr><td>交付形态</td><td>一键在线脚本（<code>install.ps1</code> / <code>install.sh</code>） / 轻量插件包（<code>.tgz</code>） / 四平台零依赖自带 Node+DSH 内置包（<code>.zip</code>）</td></tr>
-    <tr><td>每任务分工对话</td><td>默认最多 <strong>5</strong> 个独立可打开分工对话（同工作区侧栏顶层展示），无固定上限；全页可达与稀疏存储，逐槽位混配模型或严格继承主对话模型</td></tr>
-    <tr><td>代码门禁与协作闭环</td><td>代码/默认/配置工作项禁用 <code>manual_acceptance</code>（覆盖创建、发布、合并与旧 SQLite 数据）；支持成员定向沟通、动态补位领取、原负责人合并与只读独立复查回避</td></tr>
-    <tr><td>外发与崩溃恢复</td><td>预写草稿（<code>SpeculativeDraft</code>）严格对齐 Outbox 权威回执；<code>v0.4.2</code> 新增 PID 感知状态目录锁，保护活实例并发抢占并在 Windows 强杀后 0s / 5s / 35s / 60s 安全恢复</td></tr>
-    <tr><td>并发与上下文接力</td><td>默认 3 个并发执行工单 + 1 个人工追问预留槽位；默认 60% 窗口占比触发全角色无损代际接力（<code>r1 → r2 → r3</code>）</td></tr>
-    <tr><td>内置能力与工具</td><td>最多 3 轮只读独立复查 + 内置 14 项工程/渠道技能 + <code>orchestrator_division_todo</code> + <code>scripts/benchmark-throughput.mjs</code></td></tr>
-    <tr><td>跨平台验证门禁</td><td>Windows Vitest <strong>1,386</strong> 通过（0 失败，15 项 POSIX 跳过）；Linux CI Vitest <strong>1,399</strong> 通过（0 失败，2 项跳过）；历轮 41–50 号验收 <strong>37/37</strong>；严格实包打包测试 <strong>0 跳过</strong>；安全隐私预检 <strong>0 告警</strong></td></tr>
-    <tr><td>开源来源与许可</td><td>基于 <a href="https://github.com/deepseek-ai/dsh-superagent-prototype">deepseek-ai/dsh-superagent-prototype</a> 扩展 · 社区独立维护 · MIT License</td></tr>
+    <tr><td>安装方式</td><td>一键脚本（<code>install.ps1</code> / <code>install.sh</code>）、单插件包（<code>.tgz</code>）、四平台自带 Node+DSH 整包（<code>.zip</code>）</td></tr>
+    <tr><td>工作区自动分工</td><td>开箱即用（不必先配外部渠道），默认每任务最多 <strong>5</strong> 个侧栏独立对话，可自由调大；留空槽位继承主窗口模型</td></tr>
+    <tr><td>共存与工具体验</td><td>自动识别宿主根部是否已加载官方 Agent Teams 扩展（避免重复注册冲突）；保留 Profile 根部用户扩展工具；挂载 <code>present</code> 文件交付卡片；长命令 5 秒自动转后台、搜索 60 秒采样防卡死</td></tr>
+    <tr><td>代码门禁与复查</td><td>代码项禁止绕过测试走人工验收，独立只读复查最多 3 轮返工</td></tr>
+    <tr><td>上下文与可靠性</td><td>全角色 60% 自动交棒（<code>r1 → r2 → r3</code>）、本地 SQLite Outbox 防重、PID 感知状态锁防误删与强杀瞬时恢复</td></tr>
+    <tr><td>来源与协议</td><td>基于 <a href="https://github.com/deepseek-ai/dsh-superagent-prototype">deepseek-ai/dsh-superagent-prototype</a> 扩展 · 社区独立维护 · MIT License</td></tr>
   </table>
   <div class="callout">
-    <p><strong>验证边界透明说明：</strong>本版已完成跨平台源码自动化回归、安全预检与 Windows 隔离实包全周期（全新安装、旧版升级、活实例锁保护及强杀 0/5/35/60s 恢复）。真实商业模型 API Key 吞吐、七条外部渠道真实账号联调及 Linux / macOS 物理真机桌面启动仍请按实际环境实测；云端离线续跑、跨月记忆与独立看门狗自动纠偏不在本版承诺范围内。</p>
+    <p><strong>把边界说在前面：</strong>每一版发布前都会跑完跨平台自动化测试、安全预检、Windows 隔离实包全周期以及真实 DSH 宿主（含官方 Agent Teams 共存）验证。但实际速度与并发上限取决于你接的模型接口，外部渠道凭证与第三方网关需自行准备，云端离线续跑与跨月长期记忆不在本插件范围内。</p>
   </div>
 </section>
 
 </main>
 
 <footer>
-  <p>Super Agent v0.4.2 for DeepSeek Harness · MIT License</p>
-  <p class="footer-note">基于 DeepSeek 开源原型扩展构建（非官方社区增强发行版）。</p>
+  <p>Super Agent v0.4.3 for DeepSeek Harness · MIT License</p>
+  <p class="footer-note">基于 DeepSeek 开源原型扩展构建，由社区独立维护。</p>
 </footer>
 
 </body>

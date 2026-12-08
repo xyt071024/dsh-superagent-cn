@@ -272,13 +272,14 @@ export class Runtime extends Service implements SourceHost {
   /** Hold evaluation, dispatch, and outbound delivery while paused or awaiting setup; sources still record incoming triggers. */
   private paused(): boolean { return !this.setup.configured() || this.store.settings().paused }
   private async initialize(): Promise<void> {
-    // Register management HTTP routes before setup completes so operators can fix setup problems in the UI.
+    // Register management HTTP routes and session decorators before external-source setup completes so operators can
+    // fix setup problems in the UI AND immediately use interactive workspace auto-division ("Super Agent · 自动分工协调").
     this.disposers.push(registerHttp(this.ctx, this.httpHost()))
+    this.sessions.install()
     if (!await this.setup.run(this.store.settings())) {
       this.runtimeHealth.set({ ...health('paused', 'setupPending'), at: now() })
       return
     }
-    this.sessions.install()
     this.executor.install()
     await this.sessions.ensure(this.masterId, this.machine.stateDir, 'dsh-superagent orchestrator', 'orchestrator')
     // The superseded-Session routes are derived from the committed relay records, so they are rebuilt from the store

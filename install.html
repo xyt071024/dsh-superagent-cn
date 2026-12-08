@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>安装与无损升级 · Super Agent v0.4.2</title>
+<title>安装与无损升级 · Super Agent v0.4.3</title>
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -13,13 +13,13 @@
     <div class="brand">
       <span class="logo">◆</span>
       <span class="brand-name">Super Agent</span>
-      <span class="brand-sub">v0.4.2 · for DeepSeek Harness</span>
+      <span class="brand-sub">v0.4.3 · for DeepSeek Harness</span>
     </div>
     <nav class="lang-switch" aria-label="Language"><details class="lang-menu"><summary>中文</summary><div class="lang-list"><a href="en/install.html" data-lang="en">English</a><a href="ja/install.html" data-lang="ja">日本語</a></div></details></nav>
   </div>
 </header>
 <main class="doc">
-<h1>安装与无损升级（v0.4.2）</h1>
+<h1>安装与无损升级（v0.4.3）</h1>
 
 <p>三种装法，按你的环境选择。</p>
 
@@ -41,11 +41,11 @@
 
 <p>不需要预装 Node 或 DSH。下载对应你系统的包，解压，运行启动脚本。</p>
 
-<table><thead><tr><th>系统</th><th>下载（v0.4.2）</th></tr></thead><tbody>
-<tr><td><strong>Windows x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Bundled-Windows-x64-v0.4.2.zip">Super-Agent-Bundled-Windows-x64-v0.4.2.zip</a> · 约 195 MB</td></tr>
-<tr><td><strong>macOS Apple Silicon</strong><br>（M1/M2/M3/M4）</td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Bundled-macOS-arm64-v0.4.2.zip">Super-Agent-Bundled-macOS-arm64-v0.4.2.zip</a> · 约 194 MB</td></tr>
-<tr><td><strong>macOS Intel</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Bundled-macOS-x64-v0.4.2.zip">Super-Agent-Bundled-macOS-x64-v0.4.2.zip</a> · 约 193 MB</td></tr>
-<tr><td><strong>Linux x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Bundled-Linux-x64-v0.4.2.zip">Super-Agent-Bundled-Linux-x64-v0.4.2.zip</a> · 约 202 MB</td></tr>
+<table><thead><tr><th>系统</th><th>下载（v0.4.3）</th></tr></thead><tbody>
+<tr><td><strong>Windows x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Bundled-Windows-x64-v0.4.3.zip">Super-Agent-Bundled-Windows-x64-v0.4.3.zip</a> · 约 195 MB</td></tr>
+<tr><td><strong>macOS Apple Silicon</strong><br>（M1/M2/M3/M4）</td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Bundled-macOS-arm64-v0.4.3.zip">Super-Agent-Bundled-macOS-arm64-v0.4.3.zip</a> · 约 194 MB</td></tr>
+<tr><td><strong>macOS Intel</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Bundled-macOS-x64-v0.4.3.zip">Super-Agent-Bundled-macOS-x64-v0.4.3.zip</a> · 约 193 MB</td></tr>
+<tr><td><strong>Linux x64</strong></td><td><a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Bundled-Linux-x64-v0.4.3.zip">Super-Agent-Bundled-Linux-x64-v0.4.3.zip</a> · 约 202 MB</td></tr>
 </tbody></table>
 
 <h3>步骤</h3>
@@ -72,7 +72,7 @@
 </ol>
 
 <div class="callout">
-<p><strong>无损升级与强杀恢复：</strong>如果已有旧版 profile，启动脚本会自动备份并无损升级 <code>dsh-superagent</code> 插件，保留原有的 <code>cordis.patch.yml</code> 与其他插件。<code>v0.4.2</code> 新增 PID 感知状态目录锁：活实例绝不会被并发启动误抢锁，Windows 异常强杀后无需等待 30 秒即可 0 秒安全重启。</p>
+<p><strong>无损升级与强杀恢复：</strong>如果已有旧版 profile，启动脚本会自动备份并无损升级 <code>dsh-superagent</code> 插件，保留原有的 <code>cordis.patch.yml</code> 与其他插件。<code>v0.4.3</code> 新增 PID 感知状态目录锁：活实例绝不会被并发启动误抢锁，Windows 异常强杀后无需等待 30 秒即可 0 秒安全重启。</p>
 </div>
 
 <hr>
@@ -81,13 +81,13 @@
 
 <p>已经装了 DSH 且需要离线安装时使用。</p>
 
-<pre><code>dsh plugin add ./Super-Agent-Plugin-v0.4.2.tgz</code></pre>
+<pre><code>dsh plugin add ./Super-Agent-Plugin-v0.4.3.tgz</code></pre>
 
 <p>或指定 profile：</p>
 
-<pre><code>dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.2.tgz</code></pre>
+<pre><code>dsh plugin --profile superagent add ./Super-Agent-Plugin-v0.4.3.tgz</code></pre>
 
-<p>下载：<a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.2/Super-Agent-Plugin-v0.4.2.tgz">Super-Agent-Plugin-v0.4.2.tgz</a> · 约 0.4 MB</p>
+<p>下载：<a href="https://github.com/xyt071024/dsh-superagent-cn/releases/download/v0.4.3/Super-Agent-Plugin-v0.4.3.tgz">Super-Agent-Plugin-v0.4.3.tgz</a> · 约 0.4 MB</p>
 
 <p class="muted">需要 Node.js 22.19+（或 24+）与已安装的 DSH（0.2.2+）。</p>
 
@@ -150,7 +150,7 @@
 </main>
 
 <footer>
-  <p><a href="index.html" style="color:inherit">首页</a> · Super Agent v0.4.2 · MIT License</p>
+  <p><a href="index.html" style="color:inherit">首页</a> · Super Agent v0.4.3 · MIT License</p>
 </footer>
 
 </body>

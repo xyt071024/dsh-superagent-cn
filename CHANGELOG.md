@@ -8,6 +8,26 @@
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-08
+
+`0.4.3` 基于真实多工具/多插件共存环境下的全功能复测，修复了 Agent Teams 与宿主扩展共存冲突、未配置外部源时工作区自动分工无法就绪、大目录搜索超时及 Windows 子代理工具与寻址差异，并重写了更自然易读的三语项目介绍：
+
+### 核心修复与改进
+
+1. **修复与宿主根部 Agent Teams 扩展共存时 `spawn_teammate` 崩溃（`prompt section "team:policy" is already registered in this scope`）**
+   - 当用户的 DSH Profile 已在根部加载官方 Agent Teams 扩展（如 `@deepseek-ai/dsh-experimental-agent-team-profile`）时，`dsh-superagent-worker` 预设若再次挂载独立的 `teams` 组，两份 `@deepseek-ai/dsh-experimental-tool-agent-team` 会同时监听全局 `agent/created` 并对同一会话重复注册 `team:policy`。
+   - 在 `cordis.patch.yml` 中为 `dsh-superagent-worker` 的 `teams` 组增加根宿主共存守卫（当 `ctx.root.get('agentTeams')` 已就绪或根 Loader 存在已启用的 Agent Teams 条目时自动跳过重复挂载、直接复用根服务；纯净环境仍自动挂载隔离的 `teams` 组）。真实 DSH 宿主下纯净环境与叠加官方 Agent Teams 扩展（含 `patchReload: live`）双模式实测 `spawn_teammate` 与队友→`"lead"` 双向发信均 100% 通过。
+
+2. **工作区自动分工协调开箱即用，不再被外部渠道初始化阻塞**
+   - `src/app/runtime.ts` 将 `sessions.install()` 提前至外部渠道 `setup.run()` 之前，同时 `Sessions.isChatCoordinator()` 直接接收候选 `agent` 对象。用户未配置 GitHub / QQ / 飞书等外部源时，只要在 DSH 工作区选择「Super Agent · 自动分工协调」预设，即可直接调用 `orchestrator_dispatch` 创建独立分工会话；外部渠道轮询仍保持在配置完成前安全暂停。
+
+3. **优化原生文件搜索超时、挂载 `present` 交付卡片，并补齐 Windows `pwsh` 与子代理寻址**
+   - `cordis.patch.yml` 将 `dsh-superagent-worker` 的 `tool-fs-search` 调整为 `sampleOverCapGlobResults: true` 与 `timeoutMs: 60000`，降低大型项目（含深层 `node_modules`）下原生 `glob` / `grep` 30 秒超时的风险；同时挂载 `@deepseek-ai/dsh-tool-present`，与 `WORK_TOOLS` 中的 `present` 权限对齐，支持文件卡片交付。
+   - `src/app/sessions.ts` 为 `SUBAGENT_TOOLS` 补齐 `pwsh` 与 `glob`（修复 Windows 工单子代理缺少原生 PowerShell 与文件查找工具的问题）；扩展路由守卫 `noWait()` 同时覆盖 `pwsh` 与 `Start-Sleep`；为非 Agent Teams 普通子代理自动注入精确的父会话 ID 寻址提示（避免误用仅对 Team 队友有效的 `"lead"` 别名），并对 `context?.signal` 做空安全加固。
+
+4. **重写项目 README 与首页介绍**
+   - 去除样板化文案，以更自然、坦诚的开发者视角重写中文、英文、日文三语 README 与 GitHub Pages 首页。
+
 ## [0.4.2] - 2026-12-04
 
 `0.4.2` 修复自动分工会话与 Agent Teams 隔离组在真实 DSH 宿主中无法激活的致命配置与作用域问题，并保留用户自装扩展工具：
