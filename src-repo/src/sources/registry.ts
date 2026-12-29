@@ -76,8 +76,8 @@ export class SourceRegistry implements SourceScope {
     return [...resolved, ...bare].sort((a, b) => a.id.localeCompare(b.id))
   }
   instance<C extends Record<string, unknown>>(id: string, settings = this.settings()): SourceInstance<C> | undefined {
-    const kind = this.kinds.get(id)
-    return kind ? this.resolve(kind, settings.sources[id]) as SourceInstance<C> : undefined
+    const kind = this.kind(id)
+    return kind ? this.resolve(kind, settings.sources[id], id) as SourceInstance<C> : undefined
   }
   validate(id: string, value: { enabled: boolean; config: unknown }): { enabled: boolean; config: Record<string, unknown> } {
     // `this.kind` rather than the map, so a second account (`qq-work`) is validated against the `qq` schema.
@@ -122,13 +122,15 @@ export class SourceRegistry implements SourceScope {
    * `'gone'` when the target (or a kind without channels) can never receive it.
    */
   async send(message: OutboundMessage, commands: Commands): Promise<'sent' | 'gone' | 'waiting'> {
-    const kind = this.kinds.get(message.channel.source)
+    const kind = this.kind(message.channel.source)
     if (!kind) return 'waiting'
-    // The channel needs its own instance's configuration, not just the shell: a OneBot source has to reach the endpoint and
-    // token of the account it is answering for, and reading them from anywhere else answered as the wrong account.
-    const config = this.instance(message.channel.source)?.config ?? {}
+    // Resolve both the kind (via prefix for suffixed instances like `qq-work`) and that exact instance's config, so a
+    // reply from a second QQ account reaches that account's endpoint and token instead of never matching a kind.
+    const instance = this.instanceById(message.channel.source)
+    const config = instance?.config ?? this.resolve(kind, this.settings().sources[message.channel.source] ?? this.settings().sources[kind.kind], message.channel.source).config
     return kind.channel ? kind.channel.send({ commands, config }, message) : 'gone'
   }
+  private instanceById(id: string): SourceInstance | undefined { return this.instance(id) }
   link(channel: ChannelRef, links: ChannelLinks): ChannelLink {
     const link = this.kinds.get(channel.source)?.channel?.link(channel.address, links)
     return link ?? { url: '', label: { zh: channel.source, en: channel.source } }

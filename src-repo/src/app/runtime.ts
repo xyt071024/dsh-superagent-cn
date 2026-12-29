@@ -42,6 +42,7 @@ import { feishuSettings } from '../sources/feishu.ts'
 import { health, type Health, type SourceContext, type SourceHost } from '../sources/host.ts'
 import { Sessions } from './sessions.ts'
 import { Settings } from './settings.ts'
+import { PanelConnect } from './panel-connect.ts'
 import { sourceContextOf, type SourceContextDeps } from './source-context.ts'
 import type { ResourceHost } from './resources.ts'
 import { mainTools, type MainToolsHost } from './tools/main.ts'
@@ -82,6 +83,7 @@ export class Runtime extends Service implements SourceHost {
   readonly executor: DshExecutor
   readonly assessor: MasterAssessor
   readonly outbox: Outbox
+  panelConnect!: PanelConnect
   readonly engine: Engine
   readonly passes: Passes
   readonly ready: Promise<void>
@@ -127,16 +129,16 @@ export class Runtime extends Service implements SourceHost {
       const report = (error: unknown) => { ctx.logger.warn('dsh-superagent: %s', String(error)) }
       const store = opened = this.store = new Store(join(machine.stateDir, 'orchestrator.sqlite'), report)
       this.usage = new UsageMeter({ load: () => store.get(KV.runtime.usage), save: value => store.set(KV.runtime.usage, value) })
-      const setup = this.setup = new Setup({ context: ctx, machine, lifetime: this.lifetime, restart })
-      const deployed = () => setup.configured()
-        ? environmentOf({ deployment: setup.deployment, sources: this.sources, settings: store.settings() }) : undefined
+      const setup = this.setup = new Setup({
+        settings: () => this.store.settings(), context: ctx, machine, lifetime: this.lifetime, restart })
+      const deployed = () => environmentOf({ deployment: runtime.effectiveDeployment(), sources: this.sources, settings: store.settings() })
       const feishu = () => setup.configured() && !!setup.deployment.feishu
       const prompts = this.prompts = new Prompts(store, () => machine.promptMaxChars.get(), deployed, feishu)
       const masterId = store.get(KV.runtime.masterId) ?? `orchestrator-${key(machine.stateDir)}`
       this.masterCurrent = masterId
       this.masterPrevious = store.get(KV.runtime.masterPrevious) ?? []
       store.set(KV.runtime.masterId, masterId)
-      const commands = this.commands = new Commands(() => setup.deployment, () => setup.commandEnvironment, this.lifetime)
+      const commands = this.commands = new Commands(() => runtime.effectiveDeployment(), () => setup.commandEnvironment, this.lifetime)
       const board = this.board
       const effects = this.effects = new Effects(store, board)
       const sources = this.sources = new SourceRegistry(() => store.settings(), board, kind => {
@@ -199,7 +201,7 @@ export class Runtime extends Service implements SourceHost {
       this.executor = new DshExecutor({ context: ctx, get engine() { return runtime.engine }, store, effects, health: board.claim('worker'), machine,
         lifetime: this.lifetime, sessions, divisions: this.divisions, budgetExceeded: () => this.usage.exceeded(store.settings().budget.dailyTokens), closing: () => this.closing(), paused: () => this.paused(), environment, spawnEnvironment: () => setup.spawnEnvironment, sourceLink: link,
         repliedTo: trigger => repliedTo({ store, sources }, trigger) })
-      this.assessor = new MasterAssessor({ get engine() { return runtime.engine }, commands, get deployment() { return setup.deployment }, effects,
+      this.assessor = new MasterAssessor({ get engine() { return runtime.engine }, commands, get deployment() { return runtime.effectiveDeployment() }, effects,
         settings: () => store.settings(), paused: () => this.paused(), threadContext: trigger => sources.threadContext(trigger),
         deliver: (id, text) => sessions.prompt(runtime.masterId, id, text, 'steer'), candidateCard: candidate => candidateCard(links, candidate) })
       const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused(),
@@ -227,10 +229,17 @@ export class Runtime extends Service implements SourceHost {
       const evals = board.claim('evals', { state: 'ready', detail: 'No unavailable Eval in the last hour' })
       const evaluateDue = () => { engine.evaluateDue(); evals.set(evalsHealth(store)) }
       const passes = this.passes = new Passes({ engine: { receive: trigger => engine.receive(trigger), evaluateDue }, effects,
-        health: this.runtimeHealth, lifetime: this.lifetime, configured: () => setup.configured(), closing: () => this.closing() })
+        health: this.runtimeHealth, lifetime: this.lifetime, paused: () => this.paused(), closing: () => this.closing() })
       this.sourceDeps = { store, engine, outbox, commands, sources, get ready() { return runtime.ready },
-        get deployment() { return setup.deployment }, configured: () => setup.configured(),
+        get deployment() { return runtime.effectiveDeployment() }, configured: () => setup.configured(),
         get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem }, receive: trigger => passes.receive(trigger) }
+      this.panelConnect = new PanelConnect({
+        context: ctx, store, sources, machine,
+        reloadSetup: () => setup.reload(store.settings()),
+        saveSource: async (id, value) => {
+          await runtime.settings.save(`source:${id}`, value, store.blockRevision(`source:${id}`), 'panel')
+        },
+      })
       this.toolHost = { context: ctx, engine, store, prompts, sessions, settings: this.settings, assessor, resources,
         divisions: this.divisions,
         get github() { return runtime.context({ kind: 'github', health: ['github'] }) },
@@ -248,7 +257,7 @@ export class Runtime extends Service implements SourceHost {
   get lifetime(): AbortSignal { return this.stopped.signal }
   context(kind: { kind: string; health: readonly string[] }): SourceContext { return sourceContextOf(this.sourceDeps, kind) }
   /** Resolved deployment; throws while waiting for setup (`!configured()`). */
-  get deployment(): Deployment { return this.setup.deployment }
+  get deployment(): Deployment { return this.effectiveDeployment() }
   configured(): boolean { return this.setup.configured() }
   get setupProblem(): SetupProblem | undefined { return this.setup.problem }
   /** Why the Feishu bot is unavailable even though the Feishu Source configures a CLI. */
@@ -260,8 +269,14 @@ export class Runtime extends Service implements SourceHost {
   }
   ticketEnvironment(ticket: Ticket): Variable[] {
     const trigger = sourceTrigger(this, ticket)
-    const { setup: { deployment }, sources } = this
-    return ticketEnvironment({ deployment, sources, settings: this.store.settings(), ticket, ...trigger ? { trigger } : {} })
+    return ticketEnvironment({ deployment: this.effectiveDeployment(), sources: this.sources, settings: this.store.settings(), ticket, ...trigger ? { trigger } : {} })
+  }
+  /** Resolved deployment, or a safe inert one when GitHub is not configured so non-GitHub code never crashes on it. */
+  effectiveDeployment(): Deployment {
+    if (this.setup.configured()) return this.setup.deployment
+    const { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs, isolateEnvironment } = this.machine
+    return { stateDir, promptMaxChars, admissionContextMaxPages, admissionContextTimeoutMs, isolateEnvironment,
+      repository: '', github: { cli: '', login: '', noreply: '' } }
   }
   checkSetup(): void { this.setup.check() }
   receive(trigger: Trigger): ReceiveResult { return this.passes.receive(trigger) }
@@ -270,18 +285,19 @@ export class Runtime extends Service implements SourceHost {
   sendReplies(): Promise<void> { return this.outbox.sent() }
   private closing(): boolean { return this.closingFlag }
   /** Hold evaluation, dispatch, and outbound delivery while paused or awaiting setup; sources still record incoming triggers. */
-  private paused(): boolean { return !this.setup.configured() || this.store.settings().paused }
+  private paused(): boolean { return this.store.settings().paused }
   private async initialize(): Promise<void> {
     // Register management HTTP routes and session decorators before external-source setup completes so operators can
     // fix setup problems in the UI AND immediately use interactive workspace auto-division ("Super Agent · 自动分工协调").
     this.disposers.push(registerHttp(this.ctx, this.httpHost()))
     this.sessions.install()
-    if (!await this.setup.run(this.store.settings())) {
-      this.runtimeHealth.set({ ...health('paused', 'setupPending'), at: now() })
-      return
-    }
+    // Run setup best-effort, then ALWAYS start the executor, passes, effects and main session. GitHub is only one of
+    // seven entrypoints; an unconfigured `gh` login must never stop QQ, mail or workspace tickets from running.
+    const setupOk = await this.setup.run(this.store.settings())
+    if (!setupOk) this.runtimeHealth.set({ ...health('paused', 'setupPending'), detail: 'GitHub setup incomplete; other channels are running', at: now() } as Parameters<typeof this.runtimeHealth.set>[0])
     this.executor.install()
-    await this.sessions.ensure(this.masterId, this.machine.stateDir, 'dsh-superagent orchestrator', 'orchestrator')
+    try { await this.sessions.ensure(this.masterId, this.machine.stateDir, 'dsh-superagent orchestrator', 'orchestrator') }
+    catch (error) { this.ctx.logger.warn('dsh-superagent: main session could not be created: %s', String(error)) }
     // The superseded-Session routes are derived from the committed relay records, so they are rebuilt from the store
     // before anything can deliver input: a restart that dropped them would reopen the hole where a message typed into a
     // moved-away window is lost or starts a second turn on work that already moved.
@@ -297,15 +313,41 @@ export class Runtime extends Service implements SourceHost {
     this.archiver.start()
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
   }
+  /** Live model + reasoning effort per active session, read from each session's latest model selection or request header. */
+  liveModelsSnapshot(): { sessions: { id: string; label: string; kind: string; provider: string; model: string; reasoningEffort?: string }[] } {
+    const sessions = this.sessions
+    const out: { id: string; label: string; kind: string; provider: string; model: string; reasoningEffort?: string }[] = []
+    const push = (id: string, label: string, kind: string) => {
+      const model = sessions.sessionModel(id)
+      if (!model) return
+      out.push({ id, label, kind, provider: model.provider, model: model.model, ...(model.reasoningEffort ? { reasoningEffort: model.reasoningEffort } : {}) })
+    }
+    for (const plan of this.divisions?.list() ?? []) {
+      for (const div of plan.divisions) {
+        if (div.sessionId) push(div.sessionId, div.title, 'division')
+      }
+      if (plan.review?.sessionId) push(plan.review.sessionId, `复查 R${plan.review.round}`, 'review')
+    }
+    push(this.masterId, '主协调会话', 'orchestrator')
+    for (const ticket of this.store.tickets.open()) {
+      const workerSession = this.ctx.sessionController
+      void workerSession
+      // Find worker session id from bindings via ticketOfSession in sessions
+      for (const binding of sessions.listWorkersForTicket?.(ticket.id) ?? []) push(binding, ticket.title, 'worker')
+    }
+    return { sessions: out }
+  }
   private httpHost(): HttpHost {
     const runtime = this
     const { store, sources, prompts, sessions, settings, engine, executor, health, machine, ready, sourceLinks, setup, passes, versions, divisions } = this
     return { store, sources, prompts, sessions, settings, engine, executor, effects: this.effects, health, machine,
       get masterId() { return runtime.masterId }, ready, sourceLinks, versions, divisions,
-      get deployment() { return setup.deployment },
+      get deployment() { return runtime.effectiveDeployment() },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
-      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog() }
+      checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
+      panelConnect: this.panelConnect,
+      liveModels: () => this.liveModelsSnapshot() }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }

@@ -76,7 +76,7 @@ export interface SettingsHost {
   /** Source host passed to source kinds' policy syncs and label refreshes. */
   readonly sourceHost: SourceHost
   /** Setup state, account/command checks, and restart trigger when setup-read fields change. */
-  readonly setup: Pick<Setup, 'configured' | 'checkAccounts' | 'blockCommands' | 'restart'>
+  readonly setup: Pick<Setup, 'configured' | 'checkAccounts' | 'blockCommands' | 'restart' | 'reload'>
   /** Triggers an immediate pass so work newly allowed by a settings save runs right away. */
   requestPass(): void
   /** Request review for an already-ready open ticket when the operator enables independent review. */
@@ -213,7 +213,10 @@ export class Settings {
       const delivery = await sessions.delivery(`settings:${block}`)
       return { saved: true, revision: store.blockRevision(block), policy_changed: false, restarting: false, context_delivery: delivery }
     }
-    const restarting = setupChanged(old, settings) || !this.host.setup.configured()
+    // Account changes are applied by hot-reloading setup in the background instead of restarting the plugin (which used to
+    // kill running assignments and disconnect every channel). Only an initial deployment change to `executor` restarts nothing.
+    const restarting = false
+    const setupNeedsReload = setupChanged(old, settings)
     const before = policyVersion(old), after = policyVersion(settings)
     const scope = (version: SettingsValue) => ({
       scope: (input: { source: string; meta: Record<string, unknown> }) => this.host.sources.scope(input, version) })
@@ -236,8 +239,8 @@ export class Settings {
     if (changed) await this.host.setup.blockCommands(blocked)
     // When restarting, the notice stays pending until after the restart; `setup.restart()` defers until this call returns.
     const delivery = restarting ? 'pending' : await sessions.delivery(`settings:${block}`)
-    if (restarting) this.host.setup.restart()
-    else this.host.requestPass()
+    if (setupNeedsReload) void this.host.setup.reload(settings).then(() => this.host.requestPass()).catch(() => { /* reload records problem */ })
+    this.host.requestPass()
     return { saved: true, revision: store.blockRevision(block), policy_changed: before !== after, restarting, context_delivery: delivery }
   }
   /**

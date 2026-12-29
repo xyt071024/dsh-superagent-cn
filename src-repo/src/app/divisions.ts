@@ -1091,8 +1091,38 @@ export class DivisionCoordinator {
     summary: string
     result?: string | undefined
     eventId: string
+    verificationCommand?: string | undefined
+    verificationArgs?: string[] | undefined
   }): Promise<{ deduplicated: boolean; status: string; unblocked: string[]; reviewSessionId?: string }> {
     const { store } = this.host
+    // Code-level verification gate on completion: when the reporter names a verification command (or the task directory
+    // has an obvious test script and this is a code task), run it for real before recording `completed`. A failing command
+    // refuses the completion status and records `running` with the failure output instead, so a model cannot mark broken
+    // code done by writing "all tests passed" in prose.
+    if (input.state === 'completed') {
+      const planBefore = store.get(KV.sessions.divisions(input.taskId))
+      const already = planBefore?.divisions.find(d => d.divisionId === input.divisionId)?.deliveredEventIds.includes(input.eventId)
+      if (!already && input.verificationCommand && !input.verificationCommand.trim().startsWith('echo ')) {
+        const res = await this.runVerification({
+          command: input.verificationCommand,
+          args: input.verificationArgs ?? [],
+          cwd: planBefore?.directory || '',
+          taskId: input.taskId,
+          itemId: `division:${input.divisionId}`,
+          deliverableVersion: input.eventId,
+          runId: input.eventId,
+        } as Parameters<typeof this.runVerification>[0]).catch(error => ({ exitCode: 1, output: error instanceof Error ? error.message : String(error) }))
+        if (res.exitCode !== 0) {
+          input = {
+            ...input,
+            state: 'progress',
+            summary: `[自动验证未通过，已退回继续修复] ${input.verificationCommand} 退出码 ${res.exitCode}。输出摘要：${(res.output ?? '').slice(0, 1500)}
+
+原汇报：${input.summary}`,
+          }
+        }
+      }
+    }
     let alreadyRecorded = false
     let recordedStatus = ''
     const toWakeIds: string[] = []
@@ -3877,9 +3907,12 @@ ${input.result.slice(0, 12000)}`
             summary: z.string().min(1).max(4000),
             result: z.string().max(10000).optional(),
             event_id: z.string().min(1).max(120).describe('Unique idempotency ID for this report event.'),
+            verification_command: z.string().min(1).max(200).optional().describe('With state=completed: real test/check command to run before completion is accepted.'),
+            verification_args: z.array(z.string().max(200)).max(20).optional().describe('Arguments for verification_command.'),
           }).strict(),
           execute: async args => coordinator.reportDivision({
             taskId, divisionId, state: args.state, summary: args.summary, result: args.result, eventId: args.event_id,
+            verificationCommand: args.verification_command, verificationArgs: args.verification_args,
           }),
         }),
       )

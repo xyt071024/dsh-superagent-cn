@@ -81,7 +81,14 @@ export async function probeSource(instance: SourceInstance, context?: SourceProb
         }
       } finally { reader.releaseLock() }
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { status?: unknown; retcode?: unknown; data?: { user_id?: unknown } }
-      if (body.status !== 'ok' || body.retcode !== 0 || !body.data?.user_id) throw new Error('Unexpected gateway response')
+      // A running OneBot gateway that is not logged into QQ yet still proves reachability (and token validity above).
+      // It reports `status: 'failed'` with retcode 1404 / a message like "not logged in". Treat that as reachable-but-offline
+      // so a user can save the endpoint first and scan the QR code afterwards instead of hitting a save/scan deadlock.
+      if (body.status !== 'ok' || body.retcode !== 0) {
+        const offline = body.retcode === 1404 || /not.?login|未登录|offline/i.test(JSON.stringify(body))
+        return { checks: [{ name: 'onebot', state: offline ? 'stale' : 'failed' }] }
+      }
+      if (!body.data?.user_id) return { checks: [{ name: 'onebot', state: 'stale' }] }
       const checks: SourceProbeCheck[] = [{ name: 'onebot', state: 'ok' }]
       if (context?.store) {
         const statusCheck = await probeOneBotStatus(baseUrl, headers)

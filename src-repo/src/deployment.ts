@@ -8,7 +8,8 @@ import s from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import { ghConfigDir, runAsWorker, sameDirectory, withoutDirectory, workerBin } from './infra/environment.ts'
-import { SetupError } from './setup.ts'
+import { SetupError, type SetupPlace, type SetupProblem } from './setup.ts'
+import { API_CLI, githubRest, isTokenCli, storeToken, storedToken } from './app/integrations.ts'
 import { probeSource } from './app/source-probe.ts'
 
 const reason = (error: unknown): string => error instanceof Error ? error.message : String(error)
@@ -66,6 +67,8 @@ export function machineOf(config: DeploymentConfig): Machine {
 export const GithubAccountsSchema = z.object({
   repository: z.string().trim().regex(/^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?$/, 'owner/name').default(''),
   cli: z.string().trim().default(''),
+  /** Personal access token: lets GitHub work without the `gh` CLI installed. Never echoed back to the panel. */
+  token: z.string().trim().default(''),
 })
 export const FeishuBotSchema = z.object({ cli: z.string().trim().default('') })
 /** Source configuration keys that affect deployment setup and trigger a restart when changed. */
@@ -77,7 +80,7 @@ export const FeishuBotSchema = z.object({ cli: z.string().trim().default('') })
  * waiting or erroring with no reason the panel could name.
  */
 export const SETUP_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  github: Object.keys(GithubAccountsSchema.shape), feishu: Object.keys(FeishuBotSchema.shape),
+  github: ['repository', 'cli'], feishu: Object.keys(FeishuBotSchema.shape),
   qq: ['endpoint', 'token'], wechat: ['endpoint', 'token'], wecom: ['endpoint', 'token'],
   mail: ['address', 'secret', 'imapHost', 'imapPort', 'smtpHost', 'smtpPort'],
   qqbot: ['appId', 'appSecret'],
@@ -193,9 +196,15 @@ export async function resolveDeployment(
   const accounts = GithubAccountsSchema.parse(github ?? {})
   const remote = accounts.repository
   if (!remote) throw new SetupError('repositoryUnset')
+  const explicitToken = accounts.token || hostEnv.GH_TOKEN || hostEnv.GITHUB_TOKEN || ''
+  if (explicitToken && !accounts.cli) return resolveTokenDeployment(machine, remote, explicitToken)
   if (!accounts.cli) throw new SetupError('agentCliUnset')
   let cli: string
-  try { cli = executable(accounts.cli, path, workerBin(stateDir)) } catch (error) { throw new SetupError('agentCliMissing', { output: reason(error) }) }
+  try { cli = executable(accounts.cli, path, workerBin(stateDir)) }
+  catch (error) {
+    if (explicitToken) return resolveTokenDeployment(machine, remote, explicitToken)
+    throw new SetupError('agentCliMissing', { output: reason(error) })
+  }
   let fallbackAuth: { token: string; source: 'env' | 'hosts_file' } | undefined
   let probeEnv: Record<string, string> | undefined
   let text: string
@@ -224,6 +233,30 @@ export async function resolveDeployment(
   const githubIdentity = { cli, login: agent.login, noreply: `${agent.id}+${agent.login}@users.noreply.github.com` }
   if (fallbackAuth) resolvedGithubAuth.set(githubIdentity, fallbackAuth)
   return { ...machine, repository, github: githubIdentity }
+}
+
+/** Build a token-only deployment and remember the token in memory (never written into Deployment.github). */
+export async function resolveTokenDeployment(machine: Machine, remote: string, token: string): Promise<Deployment> {
+  const user = await githubRest<{ login?: string; id?: number }>(token, 'user').catch(error => {
+    throw new SetupError('agentCliSignedOut', { output: reason(error) })
+  })
+  if (typeof user.login !== 'string' || !user.login || typeof user.id !== 'number') throw new SetupError('agentCliNoAccount')
+  const loginName: string = user.login
+  const userId: number = user.id
+  const repo = await githubRest<{ full_name?: string; permissions?: { push?: boolean } }>(token, `repos/${remote}`).catch(error => {
+    throw new SetupError('repositoryUnreadable', { account: loginName, repository: remote, output: reason(error) })
+  })
+  if (repo.permissions?.push !== true) throw new SetupError('repositoryReadOnly', { account: loginName, repository: remote })
+  const github = { cli: API_CLI, login: user.login, noreply: `${userId}+${loginName}@users.noreply.github.com` }
+  storeToken(machine.stateDir, loginName, token)
+  resolvedGithubAuth.set(github, { token, source: 'env' })
+  return { ...machine, repository: repo.full_name ?? remote, github }
+}
+
+/** Expose a stored GitHub token (Device Flow or token mode) for `gh` environments and worker shims. */
+export function resolvedTokenFor(deployment: Deployment): string | undefined {
+  if (isTokenCli(deployment.github.cli)) return storedToken(deployment.stateDir, deployment.github.login)
+  return undefined
 }
 
 const AuthStatus = z.object({ appId: z.string().regex(/^cli_[A-Za-z0-9]+$/), brand: z.enum(['feishu', 'lark']).default('feishu'), identities: z.object({ bot: z.object({ status: z.string() }) }) })
@@ -325,22 +358,27 @@ function shownEndpoint(value: string): string {
   } catch { return 'the configured address' }
 }
 
+/** OneBot verification error tagged with the concrete Source kind (qq / wechat / wecom) rather than a generic `qq`. */
+class OneBotSetupError extends SetupError {
+  override readonly place: SetupPlace
+  override get problem(): SetupProblem { return { ...super.problem, place: this.place } }
+  constructor(onebotPlace: string, code: 'onebotEndpointUnset' | 'onebotUnreachable' | 'onebotAuthFailed' | 'onebotFailed', values: Record<string, string>) { super(code, values); this.place = onebotPlace as SetupPlace }
+}
+
 export async function resolveOneBot(instance: { kind: string; config: Record<string, unknown> }): Promise<void> {
   const platform = instance.kind === 'wechat' ? 'WeChat' : instance.kind === 'wecom' ? 'WeCom' : 'QQ'
   const endpoint = instance.config.endpoint
-  if (typeof endpoint !== 'string' || !endpoint.trim()) throw new SetupError('onebotEndpointUnset', { platform })
+  const fail = (code: 'onebotEndpointUnset' | 'onebotUnreachable' | 'onebotAuthFailed' | 'onebotFailed', values: Record<string, string>) => new OneBotSetupError(instance.kind, code, values)
+  if (typeof endpoint !== 'string' || !endpoint.trim()) throw fail('onebotEndpointUnset', { platform })
   const usable = isHttpEndpoint(endpoint)
   const result = await probeSource(instance as Parameters<typeof probeSource>[0])
   const state = result.checks.find(check => check.name === 'onebot')?.state
-  if (state === 'ok' || state === 'unsupported') return
-  if (state === 'missing') throw new SetupError('onebotEndpointUnset', { platform })
-  // A filled-in but unusable address is reported as one, before any verdict about the gateway: nothing was reached, so
-  // nothing can be said about it. The value itself is never echoed — an endpoint can carry a query string or userinfo,
-  // and this message is shown in the panel and kept in the problem record.
-  if (!usable) throw new SetupError('onebotUnreachable', { platform, endpoint: shownEndpoint(endpoint) })
-  if (state === 'auth_failed') throw new SetupError('onebotAuthFailed', { platform })
-  if (state === 'unreachable') throw new SetupError('onebotUnreachable', { platform, endpoint: shownEndpoint(endpoint) })
-  throw new SetupError('onebotFailed', { platform })
+  if (state === 'ok' || state === 'unsupported' || state === 'stale') return
+  if (state === 'missing') throw fail('onebotEndpointUnset', { platform })
+  if (!usable) throw fail('onebotUnreachable', { platform, endpoint: shownEndpoint(endpoint) })
+  if (state === 'auth_failed') throw fail('onebotAuthFailed', { platform })
+  if (state === 'unreachable') throw fail('onebotUnreachable', { platform, endpoint: shownEndpoint(endpoint) })
+  throw fail('onebotFailed', { platform })
 }
 
 /**

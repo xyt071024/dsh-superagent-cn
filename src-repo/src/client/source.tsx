@@ -4,6 +4,7 @@ import type { FieldSpec } from '../sources/kind.ts'
 import { usePoll, type DroppedReply, type SourceStatusRow, type SourceView } from './api.ts'
 import { DisclosureRow, Dot, Icon, InfoTip, Switch, Tag } from './controls.tsx'
 import { SaveBar } from './draft.tsx'
+import { GithubConnectTools, OneBotConnectTools } from './connect-panel.tsx'
 import { sourceMark } from './marks.ts'
 import { useAction, usePanel, usePanelData } from './provider.tsx'
 import type { ApiResponse } from '../app/api.ts'
@@ -43,7 +44,9 @@ function SourceCard({ source }: { source: SourceView }) {  const { t, call } = u
         {source.installed && <Switch checked={value.enabled} onChange={enabled => draft.edit({ ...value, enabled })}
           label={t('sourceEnable', { name: localized(t, source.title) })} />}
       </div>
-      {problem && <div className="dt-row-buttons">
+      {source.id === 'github' && <GithubConnectTools sourceId={source.id} />}
+    {['qq', 'wechat', 'wecom'].includes(source.id) && <OneBotConnectTools kind={source.id} />}
+    {problem && <div className="dt-row-buttons">
         <p className="dt-error" role="status"><SetupMessage problem={problem} lead /></p><CheckSetupButton />
       </div>}
       {!source.installed && <Hint>{t('sourceNotInstalledHint')}</Hint>}

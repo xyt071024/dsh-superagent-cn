@@ -28,14 +28,15 @@ export interface SetupState {
   /** Feishu bot check failure that pauses only the Feishu Source. */
   feishuProblem?: SetupProblem | undefined
 }
-export const problemOf = (id: string, setup: SetupState) => [setup.problem, setup.feishuProblem].find(problem => problem?.place === id)
+export const problemOf = (id: string, setup: SetupState) => id === 'github' ? (setup.problem ?? setup.feishuProblem) : setup.feishuProblem?.place === id ? setup.feishuProblem : undefined
 /** Source lifecycle state in priority order: missing kind, disabled, setup/part error, blocked on global setup, starting, paused, or ready. */
 export type SourceState = 'missing' | 'off' | 'error' | 'setup' | 'starting' | 'paused' | 'ready'
 function sourceState(instance: SourceInstance & { installed: boolean }, parts: { state: string }[], setup: SetupState): SourceState {
   if (!instance.installed) return 'missing'
   if (!instance.enabled) return 'off'
+  if (instance.id === 'github' && setup.problem) return 'setup'
   if (problemOf(instance.id, setup) || parts.some(part => part.state === 'error')) return 'error'
-  if (setup.problem) return 'setup'
+  if (instance.id === 'github' && setup.problem) return 'setup'
   if (parts.some(part => part.state === 'starting')) return 'starting'
   return parts.some(part => part.state === 'paused') ? 'paused' : 'ready'
 }

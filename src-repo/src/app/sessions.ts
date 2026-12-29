@@ -95,10 +95,11 @@ const CHAT_EXCLUDED_BUILTINS = new Set([
 ])
 /** The main Session's tools an ordinary chat with auto-division keeps: the ones that split, message and read divisions. */
 const CHAT_COORDINATOR_TOOLS = new Set(['orchestrator_dispatch', 'orchestrator_division_send', 'orchestrator_division_status'])
-/** 独立分工对话（division）保留全部工作工具以及用户自装全局/MCP/记忆工具，仅屏蔽极少数跨会话/宿主级控制工具。 */
+/** 独立分工对话（division）保留工作工具与分工协作工具，屏蔽无关宿主控制工具。 */
 const DIVISION_EXCLUDED_BUILTINS = new Set([
-  'plan_mode', 'enter_plan_mode', 'exit_plan_mode', 'plugin_market',
+  'plan_mode', 'enter_plan_mode', 'exit_plan_mode', 'plugin_market', 'plugin_manager',
   'goal_create', 'goal_list', 'goal_update', 'workflow_run', 'run_code',
+  'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit',
 ])
 
 function allowWithProfileTools(agent: Agent, parent: ReturnType<typeof scopeParentOf>, basePool: readonly string[], excludedBuiltins: ReadonlySet<string>): string[] {
@@ -110,13 +111,18 @@ function allowWithProfileTools(agent: Agent, parent: ReturnType<typeof scopePare
     const scope = scopeOf(agent.ctx) ?? agent
     const restrictable = toolsApi.view(scope)?.restrictableNames
     if (restrictable) {
+      // A real allow-list: `basePool` plus only a narrow set of user-extension capabilities a worker or coordinator
+      // genuinely benefits from (long-term memory lookup and extra web search). Profile plugins such as Douyin, Bilibili,
+      // game launchers, meme stickers and finance tools are NOT part of a coding/work session's tool surface — they used
+      // to inflate the schema to ~190 KB and hundreds of tool names on every step.
+      const EXTENSION_ALLOW_PREFIXES = ['memory_read', 'memory_search', 'memory_remember', 'session_search', 'web_search', 'mcp']
       const allowed = new Set<string>()
       const restrictableSet = new Set(restrictable)
       for (const name of basePool) {
         if (restrictableSet.has(name) && !excludedBuiltins.has(name)) allowed.add(name)
       }
       for (const name of restrictableSet) {
-        if (!excludedBuiltins.has(name)) allowed.add(name)
+        if (!excludedBuiltins.has(name) && EXTENSION_ALLOW_PREFIXES.some(prefix => name === prefix || name.startsWith(prefix + '_'))) allowed.add(name)
       }
       return [...allowed]
     }
@@ -418,6 +424,14 @@ export class Sessions {
     return {}
   }
   /** 读取某个指定会话当前选用的模型（先读 model/selection，再读 requestHeader；绝不跨会话读取其他窗口）。 */
+  /** Session ids of live worker agents bound to `ticketId`. */
+  listWorkersForTicket(ticketId: string): string[] {
+    const out: string[] = []
+    for (const [agent] of this.bindings) {
+      if (this.ticketOf(agent)?.id === ticketId) out.push(agent.id)
+    }
+    return out
+  }
   sessionModel(sessionId: string): RoleModel | null {
     const agent = this.ctx.agents.get(sessionId as SessionId)
     if (!agent) return null
@@ -783,7 +797,9 @@ export class Sessions {
     if (division) {
       for (const tool of host.divisionTools?.(agent, division.taskId, division.divisionId) ?? []) register(tool.name, tool.description, tool.schema, tool.execute)
       const parent = scopeParentOf(agent)
-      const known = allowWithProfileTools(agent, parent, WORK_TOOLS, DIVISION_EXCLUDED_BUILTINS)
+      const divTools = host.divisionTools?.(agent, division!.taskId, division!.divisionId).map(tool => tool.name) ?? []
+      const divisionPool = [...WORK_TOOLS, ...divTools]
+      const known = allowWithProfileTools(agent, parent, divisionPool, DIVISION_EXCLUDED_BUILTINS)
       binding.disposers.push(agent.ctx.tools.restrict({ allow: known }), agent.ctx.tools.guard(() => {
         const linked = host.store.tickets.get(division.taskId)
         if (linked && !liveTicket(linked)) return 'Ticket ended; new work needs a new authorized ticket'
@@ -972,7 +988,7 @@ export class Sessions {
     const version = this.host.prompts.current()
     if (!bind) return version
     const binding = this.bindings.get(agent)
-    if (binding) this.bindSkills(binding, version, this.divisionOf(agent.id) !== undefined)
+    if (binding) this.bindSkills(binding, version, false)
     const { store } = this.host
     const revisions = store.get(KV.sessions.prompts(agent.id)) ?? []
     const bound = [...revisions.filter(revision => revision !== version.revision), version.revision]

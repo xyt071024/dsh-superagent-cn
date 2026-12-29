@@ -155,7 +155,7 @@ export interface ExecutorHost {
   /** Session manager for worker sessions and for relaying worker reports to the main Session. */
   readonly sessions: Pick<Sessions, 'ensure' | 'prompt' | 'promptedId' | 'relay' | 'holds'>
   /** Optional persistent division coordinator for complex multi-session tickets (M07-a). */
-  readonly divisions?: Pick<import('../app/divisions.ts').DivisionCoordinator, 'dispatch'> | undefined
+  readonly divisions?: Pick<import('../app/divisions.ts').DivisionCoordinator, 'dispatch' | 'list'> | undefined
   closing(): boolean
   /** Hold new assignments once the observed daily token limit is reached. */
   budgetExceeded(): boolean
@@ -329,7 +329,17 @@ export class DshExecutor implements Executor {
   /** Registers the `launch` and `delivery` effect handlers; both are held (concurrency limit 0) while processing is paused. */
   constructor(private readonly host: ExecutorHost) {
     this.slots = new WorkerSlots(() => host.store.tickets.open().filter(ticket => this.running(ticket)).map(ticket => ticket.id),
-      () => host.store.settings().executor.maxWorkers)
+      () => {
+        const settings = host.store.settings()
+        // Divisions started for a ticket run alongside its worker; count the running ones against the same global
+        // concurrency budget so one hard ticket cannot quietly run maxWorkers * (maxSessions + 1) sessions at once.
+        const divisions = host.divisions?.list() ?? []
+        const runningDivs = divisions
+          .filter(plan => host.store.tickets.get(plan.taskId)?.ended === undefined)
+          .flatMap(plan => plan.divisions)
+          .filter(d => d.status === 'running').length
+        return Math.max(1, settings.executor.maxWorkers - runningDivs)
+      })
     // Each launch reserves a worker slot so launches run concurrently while slots are free.
     host.effects.handle('launch', payload => this.launchQueued(payload), { limit: () => host.paused() || host.budgetExceeded() ? 0 : this.slots.launches(),
       retry: [5000, 300_000] })
@@ -444,7 +454,13 @@ export class DshExecutor implements Executor {
   /** Populates a newly accepted ticket's `execution` attributes (worktree name, workspace directory, and assignment text). */
   prepare(ticket: Ticket, outcome: Extract<AssessmentOutcome, { kind: 'accept' }>): Ticket {
     const settings = this.host.store.settings()
-    return { ...ticket, execution: ticketExecution(ticket, outcome, settings, this.host.machine.stateDir),
+    const exec = ticketExecution(ticket, outcome, settings, this.host.machine.stateDir)
+    const trigger = ticket.origin.triggerId ? this.host.store.triggers.get(ticket.origin.triggerId) : undefined
+    const isLocalWork = trigger ? trigger.source !== 'github' : true
+    // A ticket that did not come from GitHub (QQ, WeChat, mail, …) works directly in its local directory, not in a pull
+    // request worktree, and needs no git repository. The prompt tells the worker to deliver text results back to chat.
+    const assignment = exec.assignment
+    return { ...ticket, execution: { ...exec, assignment },
       ...(settings.executor.reviewEnabled ? { review: { state: 'pending' as const, round: 0, fingerprint: '', reviewer: '' } } : {}) }
   }
   /**
@@ -467,7 +483,12 @@ export class DshExecutor implements Executor {
         throw new PrepareFailed(`The prepare command failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     await mkdir(directory, { recursive: true })
-    await verifyDirectory(directory, this.host.context.subprocess, this.host.lifetime, this.host.spawnEnvironment?.())
+    // Verify git config hygiene only when this directory actually lives inside a git repository. Non-GitHub workspace
+    // tickets (a plain folder under <stateDir>/work) are not git repositories; `git config` there exits 128 and used to
+    // fail every non-PR ticket.
+    const isRepo = await runAsWorker(this.host.context.subprocess, ['git', 'rev-parse', '--is-inside-work-tree'], directory,
+      AbortSignal.any([this.host.lifetime, AbortSignal.timeout(10_000)]), this.host.spawnEnvironment?.()).then(() => true, () => false)
+    if (isRepo) await verifyDirectory(directory, this.host.context.subprocess, this.host.lifetime, this.host.spawnEnvironment?.())
   }
   /** Enqueues a `launch` effect for an accepted or resumed assignment; launches start in queue order as worker slots free up. */
   start(ticket: Ticket, assignment: Assignment): void {

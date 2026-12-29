@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { Deployment } from '../deployment.ts'
+import { isTokenCli, runRestApi, storedToken } from '../app/integrations.ts'
 
 const exec = promisify(execFile)
 const TIMEOUT_MS = 90_000
@@ -92,7 +93,12 @@ export class Commands {
     private readonly signal: AbortSignal,
   ) {}
   private resolveEnv(): Record<string, string | undefined> {
-    return typeof this.environment === 'function' ? this.environment() : this.environment
+    const base = typeof this.environment === 'function' ? this.environment() : this.environment
+    try {
+      if (!isTokenCli(this.deployment.github.cli)) return base
+      const token = storedToken(this.deployment.stateDir, this.deployment.github.login)
+      return token ? { ...base, GH_TOKEN: base.GH_TOKEN || token } : base
+    } catch { return base }
   }
   get deployment(): Deployment { return this.resolved() }
   get repository(): string { return this.deployment.repository }
@@ -138,6 +144,13 @@ export class Commands {
   async api<T>(schema: z.ZodType<T>, path: string, ...flags: string[]): Promise<T>
   async api(path: string, ...flags: string[]): Promise<string>
   async api<T>(schema: z.ZodType<T> | string, ...rest: string[]): Promise<T | string> {
+    if (isTokenCli(this.deployment.github.cli)) {
+      const token = storedToken(this.deployment.stateDir, this.deployment.github.login)
+      if (!token) throw new CliError('GitHub token is not loaded; reconnect GitHub in Settings -> Sources')
+      const argv = typeof schema === 'string' ? ['api', this.path(schema), ...rest] : ['api', this.path(rest[0] ?? ''), ...rest.slice(1)]
+      const raw = await runRestApi(token, argv)
+      return (typeof schema === 'string' ? raw : schema.parse(JSON.parse(raw))) as T | string
+    }
     if (typeof schema === 'string') return this.run(this.deployment.github.cli, ['api', this.path(schema), ...rest])
     const [path = '', ...flags] = rest
     return schema.parse(await this.gh(['api', this.path(path), ...flags]))

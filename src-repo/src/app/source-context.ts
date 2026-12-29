@@ -38,7 +38,7 @@ export function sourceContextOf(deps: SourceContextDeps, kind: { kind: string; h
     commands: deps.commands,
     ready: deps.ready,
     configured: () => deps.configured(),
-    get problem() { return [deps.feishuProblem, deps.setupProblem].find(problem => problem?.place === kind.kind) },
+    get problem() { return kind.kind === 'github' ? [deps.feishuProblem, deps.setupProblem].find(problem => problem?.place === kind.kind) : deps.feishuProblem?.place === kind.kind ? deps.feishuProblem : undefined },
     config: <C extends Record<string, unknown>>(id: string) => {
       const instance = deps.sources.instance<C>(id)
       return instance?.enabled ? instance.config : undefined

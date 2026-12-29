@@ -250,7 +250,7 @@ export async function startRuntime(seed?: (store: Store) => void, existingDirect
   for (const cli of [AGENT, BOT]) writeFileSync(cli, '#!/bin/sh\n', { mode: 0o755 })
   const seeded = new Store(join(directory, 'orchestrator.sqlite'))
   const sources = { github: { enabled: true, config: { repository: 'acme/widgets', cli: AGENT } }, feishu: { enabled: true, config: { cli: BOT } } }
-  seeded.saveSettings(SettingsSchema.parse({ ...seeded.settings(), executor: { ...seeded.settings().executor, reviewEnabled: false }, sources }))
+  seeded.saveSettings(SettingsSchema.parse({ ...seeded.settings(), eval: { ...seeded.settings().eval, explicitFastPath: false }, executor: { ...seeded.settings().executor, reviewEnabled: false }, sources }))
   seed?.(seeded)
   seeded.close()
   const runtime = new Runtime(ctx, testMachine({ stateDir: directory }), vi.fn())

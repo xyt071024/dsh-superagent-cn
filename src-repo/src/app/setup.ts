@@ -6,8 +6,10 @@ import { SETUP_FIELDS, githubAuthEnvironment, resolveDeployment, resolveFeishuBo
 import { agentVariables, applyEnvironment, verifyEnvironment, withoutDirectory, workerBin, workerEnvironment, writeEnvironment } from '../infra/environment.ts'
 import type { Settings, SettingsBlock } from '../policy.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
+import { verifyQqBotCredentials } from './integrations.ts'
 
 export interface SetupHost {
+  settings(): Settings
   readonly context: Context
   readonly machine: Machine
   readonly lifetime: AbortSignal
@@ -58,6 +60,20 @@ export class Setup {
   get spawnEnvironment(): Record<string, string> | undefined { return this.workerEnv }
   configured(): boolean { return this.resolved !== undefined }
   /** Resolve deployment accounts and apply the worker environment, recording `SetupError` failures in `problem`/`feishuProblem` and rethrowing unexpected errors. */
+  /** Hot-reapply deployment settings after a save without restarting DSH. Keeps the previous deployment on failure. */
+  async reload(settings: Settings): Promise<boolean> {
+    const previous = this.resolved
+    const previousProblem = this.problem
+    this.problem = undefined
+    this.restoreEnvironment?.()
+    this.restoreEnvironment = undefined
+    const ok = await this.run(settings)
+    if (!ok) {
+      this.resolved = previous
+      this.problem = previousProblem ?? this.problem
+    }
+    return ok
+  }
   async run(settings: Settings): Promise<boolean> {
     try { this.resolved = await this.resolve(settings); return true }
     catch (error) {
@@ -69,7 +85,7 @@ export class Setup {
   /** Trigger a restart to re-run setup, refusing if setup and Feishu are already healthy so running assignments are not interrupted. */
   check(): void {
     if (this.configured() && !this.feishuProblem) throw new UserError('setupComplete')
-    this.restart()
+    void this.reload(this.host.settings()).catch(() => { /* reload keeps the recorded problem */ })
   }
   /** Defer the restart to the next macrotask so the current HTTP or tool caller receives its response first. */
   restart(): void { setTimeout(this.host.restart, 0) }
@@ -92,7 +108,8 @@ export class Setup {
     const check = block === 'source:feishu' ? resolveFeishuBot(machine, settings.sources.feishu?.config, this.probe())
       : named === 'qq' || named === 'wechat' || named === 'wecom' ? resolveOneBot(instance(named, named))
         : named === 'mail' ? resolveMail(instance('mail', 'mail'))
-          : resolveDeployment(machine, settings.sources.github?.config, this.probe(), this.path, this.currentHostEnv())
+          : named === 'qqbot' ? resolveQqBotSettings(settings)
+            : resolveDeployment(machine, settings.sources.github?.config, this.probe(), this.path, this.currentHostEnv())
     await check.catch((error: unknown) => { if (!(error instanceof SetupError) || error.place === named) throw error })
   }
   async blockCommands(blocked: readonly string[]): Promise<void> {
@@ -136,5 +153,15 @@ export class Setup {
       machineProblem(error)
     })
     return resolved
+  }
+}
+
+async function resolveQqBotSettings(settings: Settings): Promise<void> {
+  const cfg = (settings.sources.qqbot?.config ?? {}) as { appId?: string; appSecret?: string }
+  try { await verifyQqBotCredentials(cfg.appId ?? '', cfg.appSecret ?? '') }
+  catch (error) {
+    const err = new SetupError('onebotFailed', { platform: `QQBot AppID/AppSecret（${error instanceof Error ? error.message.slice(0, 100) : String(error)}）` })
+    Object.defineProperty(err, 'place', { value: 'qqbot', enumerable: true })
+    throw err
   }
 }

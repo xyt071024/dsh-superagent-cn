@@ -344,6 +344,13 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   } },
   'GET sources': { answer: sourceStatuses },
   'POST sources/:id/probe': { answer: () => ({ checks: [{ name: 'onebot', state: 'ok' }] }) },
+  'POST connect/github/start': { answer: () => ({ status: 'ok', login: 'test-bot' }) },
+  'POST connect/github/poll': { body: true, answer: () => ({ status: 'pending' }) },
+  'GET connect/github/repos': { answer: () => ({ repositories: [] }) },
+  'POST connect/onebot/discover': { answer: () => ({ bridges: [] }) },
+  'POST connect/onebot/qr': { body: true, answer: () => ({ supported: false }) },
+  'POST connect/onebot/status': { body: true, answer: () => ({ reachable: false, authFailed: false, loggedIn: false, saved: false }) },
+  'GET live-models': { answer: () => ({ sessions: [] }) },
   'GET settings': { answer: settingsView },
   'POST sources/:id/labels': { answer: () => {
     // Label refresh failures come from the bot CLI and are returned verbatim.

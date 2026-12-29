@@ -12,6 +12,21 @@ import type { Tickets } from './tickets.ts'
 export type Outcome = AssessmentOutcome & { evalId?: string }
 /** What an Eval ends with, as its Decision records it. */
 interface Finished { kind: DecisionKind; reason: Reason[]; audit?: Record<string, unknown>; ticketId?: string; mandate?: Mandate }
+
+/**
+ * Whether an explicit request has clear, settled work-to-be-done wording suitable for the deterministic fast path
+ * (skipping a main-Session LLM routing turn). Pure greetings/praise/questions with no action verb never qualify, so
+ * messages like "你太可爱了" or "在吗" still go through the assessor.
+ */
+const ACTION_VERBS = /(帮我|请|麻烦|立即|马上|现在|去)?(修|改|添加|新增|实现|开发|写一个|写个|编写|生成|创建|新建|删除|移除|重构|优化|替换|更新|升级|安装|部署|部署一下|构建|打包|修复|排查并|查一下并|加上|改成|改为|集成|接入|配置好)/
+const NON_ACTION_ONLY = /^(在吗|在不在|你好|您好|hi|hello|早|早上好|晚上好|晚安|谢谢|感谢|辛苦了)[\s!！。~～？?]*$/i
+export function hasSettledWorkIntent(text: string): boolean {
+  const cleaned = text.replace(/@[^\s@]+/g, ' ').trim()
+  if (!cleaned || NON_ACTION_ONLY.test(cleaned)) return false
+  if (cleaned.length < 8) return false
+  return ACTION_VERBS.test(cleaned)
+}
+
 /** An outcome's reason: a code it carries, else the words its assessor or person wrote. */
 const reasonOf = (reason: string | Reason): Reason[] => [typeof reason === 'string' ? said(reason) : reason]
 const stronger = (a: Strength, b: Strength): Strength => a === 'explicit' || b === 'explicit' ? 'explicit' : 'inferred'
@@ -115,6 +130,25 @@ export class Evals extends EnginePart {
       this.repo.triggers.saveDisposition(trigger.id, { ...(this.repo.triggers.disposition(trigger.id) ?? { fanout: [], at }), evalId })
     }
     this.emit('eval.started', { evalId, threadKey: thread.key, triggerIds: thread.evaluating.triggerIds, strength: strongest.strength })
+    // Deterministic fast path: an allow-listed sender's clearly worded change request (`explicit` strength) opens its
+    // ticket immediately without waiting on a full LLM routing round. Chit-chat and ambiguous messages still go to the assessor.
+    const eligible = thread.evaluating.triggerIds.some(id => {
+      const trigger = this.repo.triggers.get(id)
+      return !!trigger && thread.evaluating?.strength === 'explicit' && (strongest.basis.via === 'addressed' || strongest.basis.via === 'listed') && hasSettledWorkIntent(trigger.text)
+    })
+    if (policy.explicitFastPath === true && eligible) {
+      const shortName = thread.evaluating.triggerIds[0]!.replace(/[^a-zA-Z0-9-]/g, '').slice(-8) || 'req'
+      const scope = strongest.basis.scope ? `${strongest.trigger.source}:${JSON.stringify(strongest.basis.scope)}` : `${strongest.trigger.source}:direct`
+      this.decideEval(thread, thread.evaluating, {
+        kind: 'accept',
+        title: strongest.trigger.text.replace(/@[^\s@]+/g, ' ').trim().slice(0, 60) || 'Explicit request',
+        scope,
+        reason: 'Explicit request from an allowed sender; opened via deterministic fast path.',
+        name: `req-${shortName}`.toLowerCase(),
+        acknowledgement: '收到，已经开工，做完回你。',
+      })
+      return
+    }
     this.options.assessor.request(this.candidateOf(thread))
   }
   /** The candidate of the Eval that holds `triggerId`, or undefined while no Eval holds it. */

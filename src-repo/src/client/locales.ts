@@ -922,6 +922,8 @@ const TEXT = {
     'Disk version ({installed}) differs from running version ({loaded}); reload the current profile.'],
   'inspect.reloadRequired': ['当前配置已升级但尚未重载，请重启当前配置以加载新版插件。',
     'Installed version differs from loaded version; reload the current profile.'],
+  liveModelsTitle: ['各会话实时模型与思考档位', 'Live session models & reasoning effort'],
+  connectGhDone: ['GitHub 授权成功，已自动保存并生效（无需重启）', 'GitHub authorized and saved (no restart needed)'],
   divisionsTitle: ['分工独立对话', 'Division sessions'],
   divisionsReview: ['独立复查对话', 'Independent review session'],
   divisionsDependsOn: ['依赖', 'Depends on'],

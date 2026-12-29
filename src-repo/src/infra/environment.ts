@@ -28,7 +28,9 @@ export const workerGitConfig = (stateDir: string): string => join(stateDir, 'wor
 export const ghConfigDir = (stateDir: string): string => join(stateDir, 'worker-gh')
 const shellQuote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`
 const gitQuote = (value: string): string => `"${value.replace(/[\\"]/g, char => `\\${char}`)}"`
-export const credentialHelper = (cli: string): string => `!${shellQuote(cli)} auth git-credential`
+export const credentialHelper = (cli: string): string => cli === 'gh-api-token'
+  ? '!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f'
+  : `!${shellQuote(cli)} auth git-credential`
 
 export function sameDirectory(a: string, b: string): boolean {
   const real = (path: string): string => { try { return realpathSync(path) } catch { return resolve(path) } }
@@ -114,6 +116,12 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
       kept.add(cmdName)
     }
   }
+  const shimRaw = async (name: string, content: string): Promise<void> => {
+    const tmp = join(dir, `.${name}.${process.pid}.tmp`)
+    await writeFile(tmp, content, { mode: 0o755 })
+    await rename(tmp, join(dir, name))
+    kept.add(name)
+  }
   const withoutShims = [
     `self=${shellQuote(dir)}`, 'rest=', 'IFS=:', 'set -f',
     'for entry in $PATH; do [ "$entry" = "$self" ] || rest="${rest:+$rest:}$entry"; done',
@@ -121,7 +129,15 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   ].join('\n')
   const run = (program: string): string => `${withoutShims}\nexec ${shellQuote(program)} "$@"`
   const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
-  await shim('gh', run(github.cli), { kind: 'run', program: github.cli })
+  if (github.cli === 'gh-api-token') {
+    // Token mode without the `gh` binary: a small Node-backed `gh` shim serves `gh api` and `gh auth status` for workers.
+    const script = `#!/bin/sh
+${MARKER}
+exec "${process.execPath}" -e 'const a=process.argv.slice(1),t=process.env.GH_TOKEN||"";if(a[0]==="auth"){console.log("Logged in to github.com");process.exit(0)}const i=a.indexOf("api"),p=i>=0?a[i+1]:"";const jq=(()=>{const j=a.indexOf("--jq");return j>=0?a[j+1]:""})();fetch("https://api.github.com/"+p.replace(/^\//,""),{headers:{authorization:"Bearer "+t,accept:"application/vnd.github+json","user-agent":"dsh-superagent"}}).then(async r=>{const x=await r.json();if(jq==="{name: .full_name, push: .permissions.push}"){console.log(JSON.stringify({name:x.full_name,push:!!(x.permissions&&x.permissions.push)}))}else if(jq&&jq.startsWith(".")&&!jq.includes(" ")){console.log(JSON.stringify(jq.slice(1).split(".").reduce((o,k)=>o&&o[k],x)))}else console.log(typeof x==="string"?x:JSON.stringify(x,null,2));process.exit(r.ok?0:1)}).catch(e=>{console.error(String(e));process.exit(1)})' "$@"`
+    await shimRaw('gh', script)
+  } else {
+    await shim('gh', run(github.cli), { kind: 'run', program: github.cli })
+  }
   await shim('lark-cli', feishu ? run(feishu.cli) : fail('lark-cli is unavailable: this installation has no Feishu bot.'),
     feishu ? { kind: 'run', program: feishu.cli } : { kind: 'fail', message: 'lark-cli is unavailable: this installation has no Feishu bot.' })
   for (const name of new Set(blockedCommands.filter(name => !WORKER_COMMANDS.includes(name)))) {

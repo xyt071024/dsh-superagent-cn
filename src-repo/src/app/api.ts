@@ -37,6 +37,13 @@ export interface Api {
   'GET search': { query: { q: string }; response: SearchView }
   'GET sources': { response: SourceStatusView[] }
   'POST sources/:id/probe': { response: SourceProbeResult }
+  'POST connect/github/start': { body?: { repository?: string; token?: string }; response: unknown }
+  'POST connect/github/poll': { body: { id: string; repository?: string }; response: unknown }
+  'GET connect/github/repos': { response: { repositories: { full_name: string; private: boolean }[] } }
+  'POST connect/onebot/discover': { response: unknown }
+  'POST connect/onebot/qr': { body: { endpoint: string }; response: unknown }
+  'POST connect/onebot/status': { body: { endpoint: string; token?: string; kind?: string }; response: unknown }
+  'GET live-models': { response: { sessions: { id: string; label: string; kind: string; provider: string; model: string; reasoningEffort?: string }[] } }
   'GET settings': { response: SettingsView }
   'POST sources/:id/labels': { response: { added: string[] } }
   'GET threads': { query?: Paged & { filter?: ThreadFilter }; response: ThreadListView }

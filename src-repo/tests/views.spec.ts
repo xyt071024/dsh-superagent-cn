@@ -110,7 +110,7 @@ it('states each Source by the first state that holds', () => {
   const problem = { place: 'deployment', code: 'stateDirUnset', values: {}, detail: '' } as never
   expect(states({ problem }, { feishu: { state: 'ready', detail: '' }, history: { state: 'ready', detail: '' }, github: { state: 'ready',
     detail: '' } }))
-    .toEqual({ feishu: 'setup', github: 'setup' })
+    .toEqual({ feishu: 'ready', github: 'setup' })
 })
 
 it('follows the Ticket\'s stage: a blocked Ticket a person answered since is working, with no retry, note or turn end', () => {

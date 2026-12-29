@@ -25,6 +25,7 @@ import type { Variable } from './execution-environment.ts'
 import { policyHistory } from './settings-history.ts'
 import { inspect, hygiene } from './self-inspect.ts'
 import { probeSource } from './source-probe.ts'
+import type { PanelConnect } from './panel-connect.ts'
 import { checkForUpdate, currentVersion } from './update-check.ts'
 import { DraftBoundaryError, DraftNotFoundError, type DivisionCoordinator } from './divisions.ts'
 import type { VersionTracker } from './version-info.ts'
@@ -63,6 +64,8 @@ export interface HttpHost {
   checkSetup(): void
   requestPass(): void
   models(): Promise<ModelCatalog>
+  readonly panelConnect?: PanelConnect
+  liveModels?(): { sessions: { id: string; label: string; kind: string; provider: string; model: string; reasoningEffort?: string }[] }
 }
 /**
  * Represents a client-facing 400 or 404 error raised during management route parsing or lookup.
@@ -130,7 +133,16 @@ function ticketPage(runtime: HttpHost, id: string) {
   const detail = ticketDetail(views(runtime), id), ticket = runtime.store.tickets.get(id)
   if (!detail || !ticket) throw new RouteError(404, 'Ticket not found')
   const plan = runtime.divisions?.get(id) ?? runtime.store.get(KV.sessions.divisions(id))
-  return { ...detail, environment: runtime.configured() ? runtime.ticketEnvironment(ticket) : [], ...(plan ? { plan } : {}) }
+  // Attach the actual per-session model + effort to division rows so the panel shows what each session really runs on.
+  const liveById = new Map((runtime.liveModels?.().sessions ?? []).map(item => [item.id, item] as const))
+  const enrichedPlan = plan ? {
+    ...plan,
+    divisions: plan.divisions.map(div => {
+      const live = liveById.get(div.sessionId) ?? (div.previousSessions ? liveById.get(div.previousSessions[div.previousSessions.length - 1]!) : undefined)
+      return live ? { ...div, model: { provider: live.provider, model: live.model, ...(live.reasoningEffort ? { reasoningEffort: live.reasoningEffort } : {}) }, liveEffort: live.reasoningEffort } : div
+    }),
+  } : undefined
+  return { ...detail, environment: runtime.ticketEnvironment(ticket), ...(enrichedPlan ? { plan: enrichedPlan } : {}) }
 }
 export type TicketPageView = ReturnType<typeof ticketPage>
 function promptsView(runtime: HttpHost, revision: number | undefined, offset: number) {
@@ -253,6 +265,29 @@ function routes(runtime: HttpHost): Routes {
     'POST policy-sync/:id': async ({ params }) => ({ policy: await runtime.settings.sync(params.id) }),
     'POST setup/check': () => { runtime.checkSetup(); return { restarting: true } },
     'GET models': () => runtime.models(),
+    'GET live-models': () => ({ sessions: runtime.liveModels?.().sessions ?? [] }),
+    'POST connect/github/start': async ({ body }) => {
+      const connect = requireConnect(runtime)
+      const input = z.object({ repository: z.string().optional(), token: z.string().max(300).optional() }).partial().parse(await body())
+      return connect.githubStart(input)
+    },
+    'POST connect/github/poll': async ({ body }) => {
+      const connect = requireConnect(runtime)
+      const input = z.object({ id: z.string().min(1).max(80), repository: z.string().max(200).optional() }).parse(await body())
+      return connect.githubPoll(input.id, input.repository)
+    },
+    'GET connect/github/repos': async () => ({ repositories: await requireConnect(runtime).githubRepos() }),
+    'POST connect/onebot/discover': async () => ({ bridges: await requireConnect(runtime).onebotDiscover() }),
+    'POST connect/onebot/qr': async ({ body }) => {
+      const input = z.object({ endpoint: z.string().min(8).max(300) }).parse(await body())
+      return requireConnect(runtime).onebotQr(input.endpoint)
+    },
+    'POST connect/onebot/status': async ({ body }) => {
+      const input = z.object({
+        endpoint: z.string().min(8).max(300), token: z.string().max(300).optional(), kind: z.enum(['qq', 'wechat', 'wecom']).optional(),
+      }).parse(await body())
+      return requireConnect(runtime).onebotStatus(input.endpoint, input.token ?? '', input.kind ?? 'qq')
+    },
     'GET prompts': ({ query }) => { const { revision, offset } = PromptsQuery.parse(query); return promptsView(runtime, revision, offset) },
     'PUT prompts': async input => {
       const request = z.object({ config: z.unknown(), baseRevision: z.number().int().nonnegative() }).parse(await promptBody(input))
@@ -260,6 +295,10 @@ function routes(runtime: HttpHost): Routes {
     },
     'POST prompts/preview': async input => runtime.prompts.preview(await promptBody(input)),
   }
+}
+function requireConnect(runtime: HttpHost): PanelConnect {
+  if (!runtime.panelConnect) throw new RouteError(404, 'Connect service unavailable')
+  return runtime.panelConnect
 }
 function decoded(segment: string): string {
   try { return decodeURIComponent(segment) } catch { throw new RouteError(400, 'A path segment has a malformed escape') }
