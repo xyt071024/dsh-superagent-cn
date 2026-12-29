@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.3-10b981?style=flat-square" alt="Release v0.4.3"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.4-10b981?style=flat-square" alt="Release v0.4.4"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -57,7 +57,7 @@ Spawning multiple sessions is the easy part; keeping them reliable is where thin
 
 - **No self-rubber-stamping on code changes.** Code work items must attach controlled test results bound to the delivered revision—trying to bypass tests with manual acceptance is rejected (only docs and research items allow manual sign-off). When independent review is enabled, authors cannot approve their own work, and a read-only reviewer can send changes back for up to 3 rework rounds.
 - **Automatic context handoff at 60%.** When a main chat, ticket worker, subagent, or division reaches the configured context threshold (**60%** by default), it distills intent, constraints, and latest progress into a fresh generation (`r1 → r2 → r3`). Follow-up messages sent to an older window are automatically routed to the active generation.
-- **Responsive workers.** Long-running worker shell commands move to background jobs after 5 seconds so they don't block incoming updates, and large-tree file search uses top-level sampling with a 60-second budget.
+- **Responsive workers, fewer wasted round trips.** Background ticket shells move to background jobs after 5 seconds so incoming messages are not held up, while auto-division chats wait 20 seconds in the foreground (builds, tests and `git` usually finish in the same turn). Large-tree file search uses top-level sampling with a 60-second budget.
 - **Scoped intake, deduplicated replies, and crash recovery.** External sources pass through code-level allowlists and scoped permissions first so untrusted comments or web pages cannot escalate access. Outbound replies go through a durable SQLite outbox with draft confirmation and deduplication, and PID-aware state locking protects live instances while safely recovering right away after a forced Windows restart.
 
 <p align="center">
@@ -75,6 +75,10 @@ Spawning multiple sessions is the easy part; keeping them reliable is where thin
 | **Personal QQ / WeChat / WeCom** | A compatible OneBot bridge; supports quoted-message lookup, image attachments, and inbound health checks so stalled bridges don't look silently green |
 | **Official QQ Bot** | Tencent Open Platform bot credentials within its authorized scope |
 | **Feishu & Email (incl. Gmail)** | Feishu via `lark-cli` (supports `post` rich text, images, and clear `not_configured` setup diagnostics); email via standard IMAP + SMTP |
+
+**Per-channel readiness since v0.4.4**: QQ, WeChat, WeCom, mail and the official QQ bot each validate only their own settings and never block on the GitHub login check. Saving changes to these channels runs a live connection check immediately.
+
+**QR login and OneBot bridges, stated plainly**: personal QQ / WeChat / WeCom connect to a third-party OneBot-compatible bridge. QR login happens **on that bridge**, not inside this plugin—the plugin neither bundles a bridge nor renders a QR code itself. If a bridge (NapCat, Lagrange, SnowLuma, etc.) is already running on your machine, enter its `endpoint` and `token`. Set `eventEndpoint` to receive private messages over a live event WebSocket.
 
 ---
 
@@ -98,11 +102,11 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 | Platform | Asset | Start / Install |
 |---|---|---|
-| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.3.zip` | Extract and run `start.cmd` |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.3.zip` | Extract and run `./start.sh` |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.3.zip` | Extract and run `./start.sh` |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.3.zip` | Extract and run `./start.sh` |
-| **Existing DSH Profile (plugin only)** | `Super-Agent-Plugin-v0.4.3.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.3.tgz` |
+| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.4.zip` | Extract and run `start.cmd` |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.4.zip` | Extract and run `./start.sh` |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.4.zip` | Extract and run `./start.sh` |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.4.zip` | Extract and run `./start.sh` |
+| **Existing DSH Profile (plugin only)** | `Super-Agent-Plugin-v0.4.4.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.4.tgz` |
 
 For a smooth first run, connect a model, check **Superagent → Settings** for division limits and daily token budget, and test on a small read-only audit task before wiring up external accounts. See the [Install Guide](https://xyt071024.github.io/dsh-superagent-cn/en/install.html) for details.
 

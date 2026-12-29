@@ -267,6 +267,9 @@ function stagePayload(dest, build) {
   cpSync(join(plugin, 'node_modules'), join(dest, 'payload', 'node_modules'), { recursive: true })
   cpSync(join(plugin, 'dsh-superagent.tgz'), join(dest, 'payload', 'dsh-superagent.tgz'))
   cpSync(join(PKG, 'native', build, 'profile'), join(dest, 'payload', 'profile'), { recursive: true })
+  // The skeleton directory keeps its own copy of the plugin tarball; without this line it keeps whatever version was
+  // cached there last time and the release preflight reports a version mismatch against the bundle's plugin.
+  cpSync(join(plugin, 'dsh-superagent.tgz'), join(dest, 'payload', 'profile', 'dsh-superagent.tgz'))
   // The profile lists `dsh-superagent` as a bundle, and DSH resolves a bundle from the profile's own node_modules. The
   // launcher only copied the tarball next to the profile, so nothing ever unpacked it: the panel started as a bare
   // DSH with `skipping profile bundle "dsh-superagent"` in the log, which is the one failure a user cannot see.

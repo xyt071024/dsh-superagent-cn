@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.3-10b981?style=flat-square" alt="Release v0.4.3"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.4-10b981?style=flat-square" alt="Release v0.4.4"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -57,7 +57,7 @@ DSH ワークスペースで新しいチャットを開き、プリセットを 
 
 - **コード変更の自己承認を禁止。** コード系の作業項目は当該リビジョンに対するテスト実行証跡が必須で、手動検収へのすり替えはサーバー側で拒否されます（ドキュメント・調査系のみ手動検収可）。独立レビューを有効にすると作成者の自己レビューを防ぎ、読み取り専用のレビューセッションが最大 3 ラウンドまで差し戻せます。
 - **コンテキスト 60% 到達で自動リレー。** メイン・チケットワーカー・サブエージェント・分担会話のいずれも既定 **60%** で意図・制約・直近の進捗を要約し、新世代セッション（`r1 → r2 → r3`）へ引き継ぎます。古いウィンドウに追記しても最新世代へ自動転送されます。
-- **長時間コマンドで詰まらない。** ワーカーのシェル実行は 5 秒超でバックグラウンドジョブへ自動昇格し、大規模ディレクトリ検索もサンプリングと 60 秒タイムアウトで詰まりにくくしています。
+- **長時間コマンドで詰まらず、無駄な往復も減らす。** バックグラウンドのチケットワーカーはシェル実行 5 秒超でジョブ昇格し外部メッセージを待たせません。自動分担チャットでは前面待機を 20 秒に延ばし、ビルドやテスト、`git` がその場で終わるようにしています。大規模検索はサンプリングと 60 秒タイムアウトで詰まりにくくしています。
 - **権限境界・重複送信防止・クラッシュ復旧。** 外部チャネルの受信はコード側の許可リストと権限範囲を通るため、外部コメントや Web 本文から権限昇格できません。外部返信は SQLite の Outbox で確認待ち・送信済み・破棄を管理して二重送信を防ぎ、PID 認識型ディレクトリロックが稼働中インスタンスを守りつつ Windows 強制終了後の再起動も安全に復旧します。
 
 <p align="center">
@@ -75,6 +75,10 @@ DSH ワークスペースで新しいチャットを開き、プリセットを 
 | **個人 QQ / WeChat / WeCom** | OneBot 互換ブリッジ（引用参照・画像添付・受信滞留検知に対応） |
 | **公式 QQ Bot** | Tencent Open Platform のボット認証情報 |
 | **Feishu / メール（Gmail 対応）** | Feishu は `lark-cli`（リッチテキスト・画像・未設定診断対応）、メールは標準 IMAP / SMTP |
+
+**v0.4.4 からチャネルごとに独立して起動**：QQ・WeChat・WeCom・メール・公式 QQ Bot はそれぞれ自身の設定だけを検証し、GitHub ログインの成否に左右されません。これらの設定を保存すると、その場で疎通チェックを実行します。
+
+**QR ログインと OneBot ブリッジについての正直な説明**：個人の QQ / WeChat / WeCom は外部の OneBot 互換ブリッジ経由で接続します。QR コードのスキャンは**ブリッジ側で行うもの**であり、本プラグインはブリッジ本体を同梱せず、QR コードも直接表示しません。NapCat、Lagrange、SnowLuma などのブリッジがすでに動いている環境なら、`endpoint` と `token` を入れるだけで使えます。私聊をリアルタイムに受け取るには `eventEndpoint`（イベント用 WebSocket）も設定してください。
 
 ---
 
@@ -98,11 +102,11 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 | 対象環境 | 配布ファイル | 起動・導入方法 |
 |---|---|---|
-| **Windows x64**（Node＋DSH 同梱） | `Super-Agent-Bundled-Windows-x64-v0.4.3.zip` | 解凍して `start.cmd` を実行 |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.3.zip` | 解凍して `./start.sh` を実行 |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.3.zip` | 解凍して `./start.sh` を実行 |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.3.zip` | 解凍して `./start.sh` を実行 |
-| **既存 DSH 環境向け単体プラグイン** | `Super-Agent-Plugin-v0.4.3.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.3.tgz` |
+| **Windows x64**（Node＋DSH 同梱） | `Super-Agent-Bundled-Windows-x64-v0.4.4.zip` | 解凍して `start.cmd` を実行 |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.4.zip` | 解凍して `./start.sh` を実行 |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.4.zip` | 解凍して `./start.sh` を実行 |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.4.zip` | 解凍して `./start.sh` を実行 |
+| **既存 DSH 環境向け単体プラグイン** | `Super-Agent-Plugin-v0.4.4.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.4.tgz` |
 
 初回起動後はまずモデルを設定し、**Superagent → 設定** で分担上限と日次トークン予算を確認してから、読み取り専用の小さな調査タスクで感触を確かめるのがおすすめです。詳しくは [導入ガイド](https://xyt071024.github.io/dsh-superagent-cn/ja/install.html) をご覧ください。
 
