@@ -303,12 +303,9 @@ export function extractDeliverablesFromText(title: string, brief: string): Divis
     return specs
   }
 
-  // 5. 兜底：单项复杂任务开启 1 个独立调查与执行分工
-  return [{
-    divisionId: 'investigate',
-    title: `Independent investigation: ${title}`,
-    brief: `Investigate this task independently without changing files or external state. Report concrete findings and risks using orchestrator_division_report. Task: ${combined.slice(0, 4000)}`,
-  }]
+  // 5. 拆不出 ≥2 个独立交付物时不开分工：兜底开一个只读调查会话，得到的只是一份复述而不是交付物，
+  //    而且写死了“不准改文件”，与实施类任务相悖。此处返回空列表，由 dispatch 记为 no-split-needed。
+  return []
 }
 
 export function planDivisionsFromText(title: string, brief: string, maxSessions: number): DivisionSpec[] {
@@ -579,7 +576,7 @@ export class DivisionCoordinator {
    *   3) 对移除的分工先停止其运行中会话、释放槽位并保留停止历史，若宿主无法停止则拒绝移除避免失控会话（M07-l）；
    *   4) 一旦交付范围或版本改变，将旧复查标为已取代并存入历史，待修订后全部分工完成时为新成果开启新复查（M07-j）。
    */
-  async dispatch(request: DispatchRequest): Promise<{ plan: TaskPlan; reused: boolean; extraSessions: number }> {
+  async dispatch(request: DispatchRequest): Promise<{ plan: TaskPlan; reused: boolean; extraSessions: number; noDivisionReason?: string }> {
     const { store, sessions } = this.host
     const routing = store.settings().routing
     const planKey = request.planKey?.trim() || key(request.originSessionId, request.title, request.brief)
@@ -615,10 +612,13 @@ export class DivisionCoordinator {
 
     let extraSessionsAllowed = true
     let skipReason: string | undefined
+    // A caller that listed its own divisions already made the decision, so the estimate only describes them; it never
+    // vetoes them. The gate still governs the automatic path, where nothing but the estimate says whether to split.
+    const explicitRequest = explicitSpecs !== undefined && explicitSpecs.length > 0
     if (!multi) {
       extraSessionsAllowed = false
       skipReason = 'single-session-mode'
-    } else if (!assessment.hard) {
+    } else if (!explicitRequest && !assessment.hard) {
       extraSessionsAllowed = false
       skipReason = 'below-difficulty-threshold'
     } else if (allSpecs.length === 0) {
@@ -668,7 +668,9 @@ export class DivisionCoordinator {
         updatedAt: timestamp,
       }
       store.set(KV.sessions.divisions(taskId), plan)
-      return { plan, reused: false, extraSessions: 0 }
+      // A zero with no explanation read as "the tool did nothing", and the model then either retried the same call
+      // or invented divisions. The reason is stated in the plan (`complexity.skipReason`); this repeats it as guidance.
+      return { plan, reused: false, extraSessions: 0, noDivisionReason: skipReason }
     }
 
     const duplicate = allSpecs.find((d, index) => allSpecs.findIndex(other => other.divisionId === d.divisionId) !== index)
@@ -1105,7 +1107,15 @@ export class DivisionCoordinator {
       const nextStatus = input.state === 'progress' ? 'running' : input.state
       const notifyId = `notify:${plan.taskId}:${div.divisionId}:${input.eventId}`
       const notifyReqId = `div-notify:${plan.taskId}:${div.divisionId}:${input.eventId}`
-      const notifyText = `[division_report] task=${plan.taskId} division=${div.divisionId} (${div.title}) state=${nextStatus} event_id=${input.eventId}\n${input.summary}`
+      // A completed division's report carries its full result back with it. Sending only the summary left the
+      // coordinator with a one-line "done" and a second round trip to read what was actually delivered.
+      const body = input.state === 'completed' && input.result !== undefined && input.result !== input.summary
+        ? `${input.summary}
+
+## Result
+${input.result.slice(0, 12000)}`
+        : input.summary
+      const notifyText = `[division_report] task=${plan.taskId} division=${div.divisionId} (${div.title}) state=${nextStatus} event_id=${input.eventId}\n${body}`
 
       if (!alreadyRecorded) {
         div.deliveredEventIds = [...div.deliveredEventIds.slice(-199), input.eventId]

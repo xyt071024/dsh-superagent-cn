@@ -302,7 +302,9 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
     ...(host.divisions ? [
       tool({
         name: 'orchestrator_dispatch',
-        description: 'Dispatch.',
+        description: 'Open parallel division sessions for a task with 2-4 independent deliverables; finish single-part work here. '
+          + 'Pass one `divisions` entry per deliverable: `division_id`, `title`, `brief` (what it delivers and which files it owns; no two sessions may edit one file), optional `depends_on`. '
+          + 'They report back here by themselves, so do not poll.',
         schema: z.object({
           task_id: z.string().optional(),
           title: z.string(),
@@ -312,7 +314,12 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
           difficulty: z.number().optional(),
           reason: z.string().optional(),
           plan_key: z.string().optional(),
-          divisions: z.array(z.unknown()).optional(),
+          divisions: z.array(z.object({
+            division_id: z.string(),
+            title: z.string(),
+            brief: z.string(),
+            depends_on: z.array(z.string()).optional(),
+          }).passthrough()).optional(),
         }),
         execute: async args => {
           const WorkItemArg = z.object({
@@ -323,13 +330,22 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
             verification_mode: z.enum(['test_required', 'manual_acceptance']).optional(),
             depends_on: z.array(z.string()).optional(),
           })
+          // `divisionId` is accepted as an alias of `division_id`: a model that copies the field name it sees in a result
+          // would otherwise be refused for a spelling the schema itself never showed it.
           const DivisionArg = z.object({
-            division_id: z.string(),
+            division_id: z.string().optional(),
+            divisionId: z.string().optional(),
             title: z.string(),
             brief: z.string(),
             depends_on: z.array(z.string()).optional(),
             work_items: z.array(WorkItemArg).optional(),
-          })
+          }).transform(raw => ({
+            division_id: raw.division_id ?? raw.divisionId ?? '',
+            title: raw.title,
+            brief: raw.brief,
+            depends_on: raw.depends_on,
+            work_items: raw.work_items,
+          })).refine(value => value.division_id.length > 0, { message: 'division_id is required', path: ['division_id'] })
           const parsedDivisions = args.divisions?.map(raw => DivisionArg.parse(raw))
           const { plan, reused, extraSessions } = await host.divisions!.dispatch({
             taskId: args.task_id,
@@ -365,6 +381,7 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
             origin_model: plan.originModel,
             reused,
             extra_sessions: extraSessions,
+            ...(extraSessions === 0 && plan.complexity.skipReason ? { no_division_reason: plan.complexity.skipReason } : {}),
             complexity: plan.complexity,
             divisions: plan.divisions.map(d => ({
               division_id: d.divisionId,

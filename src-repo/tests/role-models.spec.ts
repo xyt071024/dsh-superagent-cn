@@ -18,7 +18,26 @@ it('selects only adapter-supported automatic efforts and preserves explicit choi
   expect(await resolveRoleModel(ctx, model, false)).toEqual({ ...model, reasoningEffort: 'tiny' })
   expect(await resolveRoleModel(ctx, model, true)).toEqual({ ...model, reasoningEffort: 'deep' })
   expect(await resolveRoleModel(ctx, { ...model, reasoningEffort: 'custom' }, true)).toEqual({ ...model, reasoningEffort: 'custom' })
-  expect(capabilities).toHaveBeenCalledTimes(2)
+  expect(capabilities).toHaveBeenCalledTimes(3)
+})
+
+it('never chooses an automatic level above high, however an adapter names its strongest one', async () => {
+  const ctx = new Context(); contexts.push(ctx)
+  const capabilities = vi.fn(async () => ({ reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'medium', name: 'Medium' }, { id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] } }))
+  ctx.reflect.provide('llm', { resolveModelInfo: capabilities, resolveCallConfig: async (value: unknown) => value })
+  const model = { provider: 'p', model: 'm' }
+  expect(await resolveRoleModel(ctx, model, true)).toEqual({ ...model, reasoningEffort: 'high' })
+  expect(await resolveRoleModel(ctx, model, false)).toEqual({ ...model, reasoningEffort: 'low' })
+  // A configured level above high is capped to high, which every such adapter offers.
+  expect(await resolveRoleModel(ctx, { ...model, reasoningEffort: 'max' }, undefined)).toEqual({ ...model, reasoningEffort: 'high' })
+})
+
+it('sends no level at all to a model that reports none, instead of failing its first request', async () => {
+  const ctx = new Context(); contexts.push(ctx)
+  ctx.reflect.provide('llm', { resolveModelInfo: async () => ({ reasoning: { efforts: [] } }), resolveCallConfig: async (value: unknown) => value })
+  const model = { provider: 'p', model: 'm' }
+  expect(await resolveRoleModel(ctx, model, true)).toEqual(model)
+  expect(await resolveRoleModel(ctx, { ...model, reasoningEffort: 'high' }, undefined)).toEqual(model)
 })
 
 it('uses the default when capabilities are unavailable or change during automatic selection', async () => {

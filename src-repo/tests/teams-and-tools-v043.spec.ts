@@ -112,7 +112,7 @@ describe('v0.4.3 Agent Teams coexistence, Windows shell/subagent parity & addres
     expect(manualSections.find(s => s.name === 'dsh-superagent-subagent-parent')?.text()).toContain('session-manual-lead-1')
   })
 
-  it('guards pwsh Start-Sleep and over-30s waits on router sessions alongside bash', async () => {
+  it('leaves an ordinary chat with auto-division unguarded: it waits for its own commands like any other chat', async () => {
     const rootCtx = new Context(); contexts.push(rootCtx)
     const agents = new Map<string, Agent>()
     rootCtx.reflect.provide('agents', { get: (id: string) => agents.get(id), list: () => [...agents.values()] })
@@ -158,9 +158,6 @@ describe('v0.4.3 Agent Teams coexistence, Windows shell/subagent parity & addres
     data.set(KV.sessions.chatCoordinator(coord.id), true)
 
     await (sessions as unknown as { decorate(a: Agent): Promise<void> }).decorate(coord)
-    expect(guardFn).toBeDefined()
-    expect(guardFn!({ name: 'pwsh', arguments: { command: 'Start-Sleep -Seconds 8' } })).toContain('end the turn')
-    expect(guardFn!({ name: 'pwsh', arguments: { command: 'Get-ChildItem', timeoutMs: 60000 } })).toContain('end the turn')
-    expect(guardFn!({ name: 'pwsh', arguments: { command: 'Get-ChildItem', timeoutMs: 5000 } })).toBeUndefined()
+    expect(guardFn).toBeUndefined()
   })
 })

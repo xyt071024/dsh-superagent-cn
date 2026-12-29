@@ -22,12 +22,24 @@ function readToken() {
   throw new Error('no GitHub token: set GH_TOKEN or put one at D:/DeepSeekHarness/.secrets/gh_tok.txt')
 }
 const TOKEN = readToken()
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+/**
+ * GitHub's secondary rate limit rejects a burst of content writes with 403 even when the primary quota is fine. The blob
+ * endpoint is content-addressed, so retrying is safe: the same content yields the same sha.
+ */
 const api = async (url, options = {}) => {
-  const res = await fetch(url, { ...options, headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json',
-    'User-Agent': 'sync-src', ...(options.headers || {}) } })
-  const text = await res.text()
-  let json; try { json = JSON.parse(text) } catch { json = { raw: text } }
-  return { status: res.status, json }
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(url, { ...options, headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json',
+      'User-Agent': 'sync-src', ...(options.headers || {}) } })
+    const text = await res.text()
+    let json; try { json = JSON.parse(text) } catch { json = { raw: text } }
+    const limited = res.status === 403 && /rate limit/i.test(text)
+    if (!limited || attempt >= 6) return { status: res.status, json }
+    const wait = 5000 * attempt
+    console.warn(`
+  ! rate limited, retrying in ${wait / 1000}s (attempt ${attempt})`)
+    await sleep(wait)
+  }
 }
 
 // What belongs in the repository: the source tree a stranger needs to build the same plugin, plus the tools that
@@ -79,8 +91,10 @@ const baseSha = head.json.object.sha, baseTree = head.json.object.sha
 // Upload blobs in parallel batches; each blob is content-addressed, so a retry cannot corrupt anything.
 const tree = []
 let done = 0
-for (let i = 0; i < files.length; i += 12) {
-  const batch = files.slice(i, i + 12)
+// Four at a time with a pause between batches: twelve in parallel tripped the secondary rate limit at 180 files.
+const BATCH = Number(process.env.SA_SYNC_BATCH || 4)
+for (let i = 0; i < files.length; i += BATCH) {
+  const batch = files.slice(i, i + BATCH)
   const results = await Promise.all(batch.map(async file => {
     const content = fs.readFileSync(file.local)
     const blob = await api(`https://api.github.com/repos/${OWNER}/${REPO}/git/blobs`, {
@@ -94,6 +108,7 @@ for (let i = 0; i < files.length; i += 12) {
   }))
   tree.push(...results)
   done += batch.length
+  await sleep(250)
   process.stdout.write(`\r  uploaded ${done}/${files.length} blobs`)
 }
 console.log()

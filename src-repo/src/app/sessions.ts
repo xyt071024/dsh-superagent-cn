@@ -87,12 +87,14 @@ const WORK_TOOLS = ['read', 'write', 'edit', 'read_image', 'glob', 'grep', 'bash
 const SUBAGENT_TOOLS = ['read', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output', 'job_list', 'job_kill', 'web_search', 'skill']
 /** 交互式协调聊天（isChatCoord）保留用户自装全局/MCP/记忆工具，仅屏蔽不应开放给协调器的内置宿主控制工具。 */
 const CHAT_EXCLUDED_BUILTINS = new Set([
-  'write', 'edit', 'subagent', 'subagent_fork', 'list_subagent_models', 'spawn_teammate', 'wait_agent',
+  'subagent', 'subagent_fork', 'list_subagent_models', 'spawn_teammate', 'wait_agent',
   'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update', 'send_message', 'list_agents', 'interrupt_agent',
   'plan_mode', 'enter_plan_mode', 'exit_plan_mode', 'ask_user_question', 'present',
   'plugin_manager', 'plugin_market', 'schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit',
   'goal_create', 'goal_list', 'goal_update', 'workflow_run', 'run_code',
 ])
+/** The main Session's tools an ordinary chat with auto-division keeps: the ones that split, message and read divisions. */
+const CHAT_COORDINATOR_TOOLS = new Set(['orchestrator_dispatch', 'orchestrator_division_send', 'orchestrator_division_status'])
 /** 独立分工对话（division）保留全部工作工具以及用户自装全局/MCP/记忆工具，仅屏蔽极少数跨会话/宿主级控制工具。 */
 const DIVISION_EXCLUDED_BUILTINS = new Set([
   'plan_mode', 'enter_plan_mode', 'exit_plan_mode', 'plugin_market',
@@ -140,7 +142,8 @@ const SLEEP = /(?:^|[;&|({!`\n]|\b(?:do|then|else|elif|if|while|until|time|exec|
  * The main Session's guard: it refuses a bash/pwsh command that runs sleep or asks to hold the step longer than 30 seconds, and a
  * job wait longer than 5 seconds. Under `standard`, as a main Session created before the router preset runs, the shell holds
  * a command 60 seconds and a job wait lasts 30 seconds by default, so a command needs a timeout or the background, and a
- * job wait its timeout; the router preset ends both after 5 seconds.
+ * job wait its timeout; the router preset ends both after 20 and 15 seconds. An ordinary chat with auto-division is not
+ * guarded at all: it waits for its own commands like any other chat.
  */
 function noWait({ name, arguments: input }: { name: string; arguments: unknown }, routed: () => boolean): string | undefined {
   const args = (input ?? {}) as { command?: unknown; timeoutMs?: unknown; run_in_background?: unknown; wait?: unknown; timeout_ms?: unknown }
@@ -370,11 +373,21 @@ export class Sessions {
     if (sessionId === this.host.masterId) return false
     if (ticketOfSession(this.host.store, sessionId) !== undefined) return false
     if (this.host.store.get(KV.sessions.divisionOwner(sessionId))) return false
+    const agent = candidate ?? this.ctx.agents.get(sessionId as SessionId)
+    // A subagent inherits its parent's preset, so a child of a coordinator chat would otherwise read as a coordinator
+    // itself and receive the whole ticket-router prompt with its file tools removed. Checked before the remembered
+    // flags, which a fork can inherit.
+    if (agent && this.isSubagentAgent(agent)) return false
     if (this.chatCoordinators.has(sessionId)) return true
     if (this.host.store.get(KV.sessions.chatCoordinator(sessionId)) === true) return true
-    const agent = candidate ?? this.ctx.agents.get(sessionId as SessionId)
-    if (!agent || this.bindings.get(agent)?.subagent) return false
+    if (!agent) return false
     return this.routed(agent)
+  }
+  /** Whether `agent` is a child session (a subagent or a teammate) rather than a conversation of its own. */
+  private isSubagentAgent(agent: Agent): boolean {
+    if (this.bindings.get(agent)?.subagent) return true
+    const header = agent.session.header as { parentSession?: string; delegationDepth?: number; origin?: string } | undefined
+    return !!header?.parentSession || (header?.delegationDepth ?? 0) > 0 || header?.origin === 'subagent'
   }
   /** 查询指定会话在宿主 workspaceRegistry 中归属的工作区 ID 与目录路径（R02 同工作区侧栏）。 */
   async resolveSessionWorkspace(sessionId: string): Promise<{ workspaceId?: string; cwd?: string }> {
@@ -601,12 +614,20 @@ export class Sessions {
   private operatorModel(): RoleModel | null {
     const main = this.ctx.agents.get(this.host.masterId as SessionId)
     if (!main) return null
-    const selection = main.session.snapshotEvents().findLast(event => event.type === 'model/selection')
-    if (!selection || selection.type !== 'model/selection') return null
-    // The provider, model and effort live in `data`, not in the event's own fields.
-    const { provider, model, reasoningEffort } = selection.data
-    if (!provider || !model) return null
-    return { provider, model, ...reasoningEffort ? { reasoningEffort } : {} }
+    const events = main.session.snapshotEvents()
+    const selection = events.findLast(event => event.type === 'model/selection')
+    if (selection && selection.type === 'model/selection' && selection.data.provider && selection.data.model) {
+      // The provider, model and effort live in `data`, not in the event's own fields.
+      const { provider, model, reasoningEffort } = selection.data
+      return { provider, model, ...reasoningEffort ? { reasoningEffort } : {} }
+    }
+    // A main Session that never chose a model is still running on one: the route its last request went out with. Reading
+    // only `model/selection` made such a Session look like it had chosen nothing, so every worker silently fell back to
+    // the approved list instead of the model the operator is actually watching.
+    const header = main.session.requestHeader?.() as { config?: { provider?: string; model?: string; reasoningEffort?: string } } | undefined
+    const config = header?.config
+    if (!config?.provider || !config.model) return null
+    return { provider: config.provider, model: config.model, ...config.reasoningEffort ? { reasoningEffort: config.reasoningEffort } : {} }
   }
   /** Returns whether `sessionId` already holds the message delivered under `requestId`, or `false` if the session does not exist. */
   async holds(sessionId: string, requestId: string): Promise<boolean> {
@@ -718,12 +739,18 @@ export class Sessions {
     if (agent.status === 'idle') this.retryHealth.clear(agent.id)
     this.updateModelHealth()
     // Disable variable interpolation so literal ${{ ... }} expressions in team prompts are preserved.
-    binding.disposers.push(agent.ctx.systemPrompt.section({ name: 'dsh-superagent-policy', order: 9999, interpolate: false, text: context => {
-      const version = this.promptFor(agent, context?.signal !== undefined)
-      const current = ticket && host.store.tickets.get(ticket.id)
-      const composed = host.prompts.compose(version.config, master ? 'orchestrator' : 'worker', current ? host.environment(current) : undefined)
-      return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}`
-    }, ...(isCoreMaster ? { complete: true } : {}) }))
+    // The ticket-router prompt belongs to the main Session and to workers, which route and execute tickets. An ordinary
+    // chat that only turned on auto-division gets the short interactive section below instead: the router prompt is tens
+    // of thousands of characters about GitHub tickets and reply policy, which has nothing to do with splitting a task
+    // across sessions and only makes the model slower and less sure of what it may do.
+    if (!isChatCoord) {
+      binding.disposers.push(agent.ctx.systemPrompt.section({ name: 'dsh-superagent-policy', order: 9999, interpolate: false, text: context => {
+        const version = this.promptFor(agent, context?.signal !== undefined)
+        const current = ticket && host.store.tickets.get(ticket.id)
+        const composed = host.prompts.compose(version.config, master ? 'orchestrator' : 'worker', current ? host.environment(current) : undefined)
+        return `[dsh-superagent prompt revision ${version.revision}]\n${composed}\n${current ? mandateInstructions(current.mandate) : ''}`
+      }, ...(isCoreMaster ? { complete: true } : {}) }))
+    }
     if (isChatCoord) {
       binding.disposers.push(agent.ctx.systemPrompt.section({
         name: 'dsh-superagent-chat-coordinator',
@@ -767,7 +794,12 @@ export class Sessions {
       }))
       return
     }
-    for (const tool of host.tools(agent, ticket)) register(tool.name, tool.description, tool.schema, tool.execute)
+    // A chat coordinator splits work across sessions; it does not route tickets, assess candidates or answer channels,
+    // so it registers only the division tools of the main set.
+    const mainTools = host.tools(agent, ticket)
+    for (const tool of (isChatCoord ? mainTools.filter(item => CHAT_COORDINATOR_TOOLS.has(item.name)) : mainTools)) {
+      register(tool.name, tool.description, tool.schema, tool.execute)
+    }
     if (isCoreMaster) {
       // The preset enables `bash` or `pwsh` by platform; restrict only names this host really has. The agent's own view
       // includes the preset's tools, and reading through the parent scope covers a host that keeps them only there.
@@ -778,10 +810,12 @@ export class Sessions {
     } else if (isChatCoord) {
       // 普通聊天启用自动分工协调时，保留读取、搜索、命令行及用户自装扩展工具（如记忆/MCP/跨会话查询），同时保留防长阻塞守卫。
       const parent = scopeParentOf(agent)
-      const chatPool = ['skill', 'bash', 'pwsh', 'read', 'read_image', 'glob', 'grep', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch']
+      // An ordinary chat that turned on auto-division keeps doing what an ordinary chat does: reading, searching,
+      // editing files and running commands, plus the user's own extension tools (memory, MCP). It is not a
+      // background router, so it is not guarded against waiting for its own command.
+      const chatPool = ['skill', 'bash', 'pwsh', 'read', 'read_image', 'write', 'edit', 'glob', 'grep', 'job_output', 'job_list', 'job_kill', 'web_search', 'web_fetch']
       const allowed = allowWithProfileTools(agent, parent, chatPool, CHAT_EXCLUDED_BUILTINS)
-      binding.disposers.push(agent.ctx.tools.restrict({ allow: allowed }),
-        agent.ctx.tools.guard(execution => noWait(execution, () => this.routed(agent))))
+      binding.disposers.push(agent.ctx.tools.restrict({ allow: allowed }))
     } else {
       // An Executor Session keeps the profile's work tools it has, which DSH requires to be known; its own tools are not masked.
       binding.disposers.push(...this.workOnly(agent, ticket!.id))

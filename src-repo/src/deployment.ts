@@ -69,7 +69,19 @@ export const GithubAccountsSchema = z.object({
 })
 export const FeishuBotSchema = z.object({ cli: z.string().trim().default('') })
 /** Source configuration keys that affect deployment setup and trigger a restart when changed. */
-export const SETUP_FIELDS: Readonly<Record<string, readonly string[]>> = { github: Object.keys(GithubAccountsSchema.shape), feishu: Object.keys(FeishuBotSchema.shape) }
+/**
+ * Source configuration keys that affect deployment setup and trigger a restart when changed.
+ *
+ * OneBot and mail used to be missing here, so saving a QQ, WeChat, WeCom or mailbox card never ran the connection check
+ * `Setup.checkAccounts` holds for them: an unreachable gateway or a wrong token saved cleanly and the Source then sat
+ * waiting or erroring with no reason the panel could name.
+ */
+export const SETUP_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  github: Object.keys(GithubAccountsSchema.shape), feishu: Object.keys(FeishuBotSchema.shape),
+  qq: ['endpoint', 'token'], wechat: ['endpoint', 'token'], wecom: ['endpoint', 'token'],
+  mail: ['address', 'secret', 'imapHost', 'imapPort', 'smtpHost', 'smtpPort'],
+  qqbot: ['appId', 'appSecret'],
+}
 
 export interface Deployment extends Machine {
   repository: string
@@ -339,7 +351,9 @@ export async function resolveOneBot(instance: { kind: string; config: Record<str
  */
 export async function resolveMail(instance: { kind: string; config: Record<string, unknown> }): Promise<void> {
   const address = instance.config.address
-  const password = instance.config.password
+  // The app password is stored under `secret`; reading any other name made a correctly filled mailbox fail its own
+  // check with "no app password", which is what the panel then told the operator.
+  const password = instance.config.secret
   if (typeof address !== 'string' || !address.trim()) throw new SetupError('mailAddressUnset')
   if (typeof password !== 'string' || !password) throw new SetupError('mailPasswordUnset')
   const server = ((): string => { const at = address.lastIndexOf('@'); return at > 0 ? address.slice(at + 1) : address })()

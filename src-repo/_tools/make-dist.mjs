@@ -33,7 +33,7 @@ const OUT = process.env.SA_BUILD_OUT || 'C:/Users/ASUS/Desktop/Super-Agent-项�
 const STAGE_ROOT = process.env.SA_STAGE_DIR || STAGE_ROOT
 const NODEBIN = join(ROOT, '_nodebin')
 const PROTO = 'C:/Users/ASUS/Desktop/Super-Agent-项目完整备份-20261115/02-修改后源码'
-const DSH_MIN = join(ROOT, '_probe', 'dsh-min', 'node_modules')
+const DSH_MIN = process.env.SA_DSH_MIN || join(ROOT, '_probe', 'dsh-min', 'node_modules')
 
 const VERSION = JSON.parse(readFileSync(join(PROTO, 'package.json'), 'utf8')).version ?? '0.2.0'
 const DSH_VERSION = JSON.parse(readFileSync(join(DSH_MIN, '@deepseek-ai', 'dsh', 'package.json'), 'utf8')).version

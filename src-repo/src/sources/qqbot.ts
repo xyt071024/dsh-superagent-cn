@@ -100,7 +100,8 @@ export const qqBotKind: SourceKind<QqBotConfig> = {
 /** Single configured account: restart its connection when settings change and stop it on plugin disposal. */
 export async function watchQqBot(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   await ctx.ready
-  if (!ctx.configured()) { ctx.report(SOURCE, health('paused', 'setupPending')); return }
+  // The bot's own AppID and AppSecret are its whole requirement; it does not wait for the GitHub deployment check.
+  if (!ctx.config(SOURCE)) { ctx.report(SOURCE, health('paused', 'sourceOff')); return }
   let bot: QQBot | undefined
   let active: QqBotConfig | undefined
   let stopped = false

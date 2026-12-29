@@ -163,6 +163,8 @@ export interface ExecutorHost {
   paused(): boolean
   /** Execution environment variables for `ticket`, passed to its workspace prepare command. */
   environment(ticket: Ticket): Variable[]
+  /** Variables a spawned command needs beyond the ambient environment when the installation isolates worker processes. */
+  spawnEnvironment?(): Record<string, string> | undefined
   sourceLink(trigger: Trigger, signal?: AbortSignal): Promise<{ source_url?: string; source_url_read?: string }>
   /** Stored Trigger of the message `trigger` replies to, when it replies to one. */
   repliedTo(trigger: Trigger): Trigger | undefined
@@ -455,7 +457,7 @@ export class DshExecutor implements Executor {
     const directory = ticket.execution?.directory ?? ''
     await mkdir(dirname(directory), { recursive: true })
     const command = this.host.store.settings().executor.prepare.trim()
-    const env = Object.fromEntries(this.host.environment(ticket).map(variable => [variable.key, variable.value]))
+    const env = { ...this.host.spawnEnvironment?.(), ...Object.fromEntries(this.host.environment(ticket).map(variable => [variable.key, variable.value])) }
     // Enforce a timeout so a hung prepare command (such as on a credential prompt) fails the ticket instead of holding a worker slot indefinitely.
     const signal = AbortSignal.any([this.host.lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)])
     if (command) await runAsWorker(this.host.context.subprocess, [prepareShell(), '-c', command], dirname(directory), signal, env)
@@ -465,7 +467,7 @@ export class DshExecutor implements Executor {
         throw new PrepareFailed(`The prepare command failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     await mkdir(directory, { recursive: true })
-    await verifyDirectory(directory, this.host.context.subprocess, this.host.lifetime)
+    await verifyDirectory(directory, this.host.context.subprocess, this.host.lifetime, this.host.spawnEnvironment?.())
   }
   /** Enqueues a `launch` effect for an accepted or resumed assignment; launches start in queue order as worker slots free up. */
   start(ticket: Ticket, assignment: Assignment): void {
@@ -712,24 +714,13 @@ export class DshExecutor implements Executor {
           if (!this.host.closing()) this.host.health.set({ state: 'error', detail: `Division could not start: ${error instanceof Error ? error.message : String(error)}` })
         })
       }
-      // A real child is started for complex work; it independently investigates and reports to the lead.
-      // Its stable name makes re-delivery after restart idempotent.
-      void this.startInvestigator(agent, ticket, taskText).catch(error => {
-        if (!this.host.closing()) this.host.health.set({ state: 'error', detail: `Team member could not start: ${error instanceof Error ? error.message : String(error)}` })
-      })
+      // The division sessions above are the one way complex work is split. A second, separate investigator teammate used
+      // to be started beside them, which duplicated the same read-only investigation under a different reporting channel
+      // and was not counted by the worker slots, so one hard ticket could quietly run several more sessions than the
+      // operator allowed.
     }
   }
 
-  private async startInvestigator(agent: Agent, ticket: Ticket, request: string): Promise<void> {
-    const teams = teamsOf(this.host.context, agent)
-    if (!teams) throw new Error('Agent Teams is unavailable')
-    const name = `investigate-${key(ticket.id).slice(0, 12)}`
-    if (teams.listMembers(agent).some(member => member.name === name)) return
-    if (!liveTicket(this.host.store.tickets.get(ticket.id) ?? { ended: {} } as Ticket)) return
-    await teams.spawnTeammate(agent, { name, description: 'Independent investigation', context: 'fresh', provider: 'spawn',
-      signal: AbortSignal.any([this.host.lifetime, AbortSignal.timeout(30_000)]),
-      prompt: [{ type: 'text', text: `Investigate this task independently without changing files or external state. Report concrete findings and risks to the team lead using send_message. Task: ${request.slice(0, 4000)}` }] })
-  }
   /** Returns the stored ticket for `agent` when it is a worker session, or undefined otherwise. */
   private ticketOf(agent: Agent): Ticket | undefined {
     const ticketId = ticketOfSession(this.host.store, agent.id)

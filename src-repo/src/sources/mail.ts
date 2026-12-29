@@ -185,7 +185,9 @@ async function poll(ctx: SourceContext, config: MailConfig): Promise<number> {
 
 async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   await ctx.ready
-  if (!ctx.configured()) { ctx.report(SOURCE, health('paused', 'setupPending')); return }
+  // A mailbox needs nothing from the GitHub deployment: it polls once its own address and app password are set, and
+  // reports which of those is missing itself.
+  if (!ctx.config(SOURCE)) { ctx.report(SOURCE, health('paused', 'sourceOff')); return }
   let failures = 0
   while (!signal.aborted) {
     const config = ctx.config<MailConfig>(SOURCE)

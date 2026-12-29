@@ -322,8 +322,10 @@ export function pollFailure(failures: number, threshold: number, error: unknown)
  */
 async function watch(ctx: SourceContext, source: string, signal: AbortSignal): Promise<void> {
   await ctx.ready
-  // Setup restarts dsh-superagent once it resolves the accounts; until then nothing is polled.
-  if (!ctx.configured()) { ctx.report(source, health('paused', 'setupPending')); return }
+  // A OneBot gateway needs nothing from the GitHub deployment, so this Source polls as soon as its own instances are
+  // enabled. Gating it on the deployment check left a person who only wanted QQ waiting behind a `gh` login they never
+  // needed, with every channel reporting "Waiting for the deployment check".
+  if (!ctx.instances(source).length) { ctx.report(source, health('paused', 'sourceOff')); return }
   const ids = new Map<string, AbortController>()
   while (!signal.aborted) {
     const instances = ctx.instances<QqConfig>(source)

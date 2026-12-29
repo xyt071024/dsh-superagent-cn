@@ -4,25 +4,60 @@ import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type { RoleModel } from '../policy.ts'
 
+/**
+ * Reasoning levels this plugin never sends, however an adapter names them.
+ *
+ * Adapter metadata is ordered from least to greatest and its identifiers are opaque, so "the last one" used to mean the
+ * strongest level a model offers, which for several providers is a level above `high`. An automatic choice now stops at
+ * `high`; a stronger level is only ever sent when a person configured it, and even then it is capped to `high` when the
+ * model offers it.
+ */
+const ABOVE_HIGH = new Set(['max', 'maximum', 'xhigh', 'x-high', 'extra-high', 'extrahigh', 'ultra', 'very-high', 'veryhigh'])
+/** The strongest level an automatic choice may reach. */
+const MAX_EFFORT = 'high'
+
+interface Effort { id: string }
+
+/** Reads the levels a model supports, or `undefined` when the provider cannot say; a provider that answers with none is an empty list. */
+async function supportedEfforts(ctx: Context, model: RoleModel): Promise<readonly Effort[] | undefined> {
+  try {
+    const info = await ctx.llm.resolveModelInfo(model.provider, model.model, AbortSignal.timeout(3000))
+    return info.reasoning?.efforts ?? []
+  } catch { return undefined /* Capability lookup is optional; the provider's own default then applies. */ }
+}
+
+/** The levels an automatic choice may pick from: everything the adapter lists, minus the ones above `high`. */
+function automaticChoices(supported: readonly Effort[] | undefined, hard: boolean): string | undefined {
+  const allowed = (supported ?? []).filter(effort => !ABOVE_HIGH.has(effort.id.toLowerCase()))
+  // Adapter metadata is ordered from least to greatest, so the first entry is the cheapest and the last the strongest.
+  return (hard ? allowed.at(-1) : allowed[0])?.id
+}
+
+/** Caps a configured level to `high` when it names a stronger one; a model without `high` then takes no level at all. */
+function capped(effort: string, supported: readonly Effort[] | undefined): string | undefined {
+  if (!ABOVE_HIGH.has(effort.toLowerCase())) return effort
+  if (supported === undefined) return MAX_EFFORT
+  return supported.some(item => item.id === MAX_EFFORT) ? MAX_EFFORT : undefined
+}
+
 /** Resolve a configured route through the live provider; catalog membership is not a restriction. */
 export async function resolveRoleModel(ctx: Context, model: RoleModel, autoHard?: boolean): Promise<ModelSelection> {
-  let effort = model.reasoningEffort
-  if (!effort && autoHard !== undefined) {
-    try {
-      const info = await ctx.llm.resolveModelInfo(model.provider, model.model, AbortSignal.timeout(3000))
-      const supported = info.reasoning?.efforts ?? []
-      // Adapter metadata is ordered from least to greatest; identifiers are opaque.
-      effort = (autoHard ? supported.at(-1) : supported[0])?.id
-    } catch { /* Capability lookup is optional; leave the provider's default in place. */ }
-  }
   const config = { provider: model.provider, model: model.model }
+  const supported = await supportedEfforts(ctx, model)
+  const explicit = model.reasoningEffort
+  // A model that reports no reasoning levels cannot take the field at all: sending one fails every launch with an
+  // unsupported-effort error, so the field is left out instead of failing the session.
+  const takesEffort = supported === undefined || supported.length > 0
+  let effort = explicit ? (takesEffort ? capped(explicit, supported) : undefined) : undefined
+  const automatic = !explicit && autoHard !== undefined
+  if (automatic) effort = automaticChoices(supported, autoHard === true)
   let value
   try {
     value = await ctx.llm.resolveCallConfig({ ...config, ...(effort ? { reasoningEffort: ReasoningEffortId(effort) } : {}) })
   } catch (error) {
     // A dynamic provider may change its capability list between the two queries.
     // Only automatic choices may fall back; explicitly configured effort must be honored or rejected.
-    if (model.reasoningEffort || !effort || autoHard === undefined) throw error
+    if (explicit || !effort || !automatic) throw error
     value = await ctx.llm.resolveCallConfig(config)
   }
   return { provider: value.provider, model: value.model, ...(value.reasoningEffort ? { reasoningEffort: value.reasoningEffort } : {}) }

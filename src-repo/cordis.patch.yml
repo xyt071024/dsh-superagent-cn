@@ -183,34 +183,42 @@
             isolate:
               shell: true
             config:
+              # A command waits in the foreground for 20 seconds before it becomes a background job. At 5 seconds every
+              # ordinary build, test or git command turned into a job that needed another round trip to read, which cost
+              # more time than it saved.
               - id: bash-sandbox
                 name: '@deepseek-ai/dsh-bash-sandbox'
                 disabled: !!js process.platform === 'win32'
                 config:
-                  timeoutMs: 5000
-                  maxTimeoutMs: 5000
+                  timeoutMs: 20000
+                  maxTimeoutMs: 20000
               - id: pwsh-sandbox
                 name: '@deepseek-ai/dsh-pwsh-sandbox'
                 disabled: !!js process.platform !== 'win32'
                 config:
-                  timeoutMs: 5000
-                  maxTimeoutMs: 5000
+                  timeoutMs: 20000
+                  maxTimeoutMs: 20000
               - id: tool-bash
                 name: '@deepseek-ai/dsh-tool-bash'
                 disabled: !!js process.platform === 'win32'
               - id: tool-pwsh
                 name: '@deepseek-ai/dsh-tool-pwsh'
                 disabled: !!js process.platform !== 'win32'
+          # An ordinary chat that turned on auto-division finishes simple work in place, which needs writing and
+          # editing files and searching them. Only the internal coordinator session, which only routes tickets, is
+          # read-only; that restriction lives in code (`MAIN_TOOLS`), not in this preset.
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
             config:
-              write: false
-              edit: false
+              sampleOverCapGlobResults: true
+              timeoutMs: 60000
           - id: tool-jobs
             name: '@deepseek-ai/dsh-tool-jobs'
             config:
-              waitTimeoutMs: 5000
-              maxWaitTimeoutMs: 5000
+              waitTimeoutMs: 15000
+              maxWaitTimeoutMs: 15000
           - id: skill-filesystem
             name: '@deepseek-ai/dsh-skill-filesystem'
           - id: tool-skill

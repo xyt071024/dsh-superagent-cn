@@ -8,7 +8,7 @@ import type { SourceHost } from '../sources/host.ts'
 import type { HealthBoard, HealthEntry } from '../infra/health.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { resolveRoleModel } from './role-models.ts'
-import { configuredSlotEntries, configuredSlotModel } from './routing.ts'
+import { configuredSlotEntries, configuredSlotModel, routes } from './routing.ts'
 import { changedPaths, settingsNotice } from './notices.ts'
 import type { Sessions } from './sessions.ts'
 import { setupChanged, type Setup } from './setup.ts'
@@ -190,6 +190,17 @@ export class Settings {
         if (checked.has(keyId)) continue
         try { await resolveRoleModel(this.host.context, selected); checked.add(keyId) }
         catch (error) { throw new UserError('modelUnavailable', { block: `routing ${index + 1}`, error: error instanceof Error ? error.message : String(error) }) }
+      }
+      // The approved list decides a worker's model whenever the origin session has no selection of its own, so a route
+      // naming a provider this installation never configured used to save cleanly and only fail much later, when a
+      // ticket tried to launch on it. It is checked here, where the operator can still see and fix it.
+      const approved = routes(candidate.routing)
+      const previousApproved = routes(current.routing)
+      for (const route of approved) {
+        const id = `${route.provider}/${route.model}`
+        if (previousApproved.some(item => `${item.provider}/${item.model}` === id) || checked.has(id)) continue
+        try { await resolveRoleModel(this.host.context, { provider: route.provider, model: route.model }); checked.add(id) }
+        catch (error) { throw new UserError('modelUnavailable', { block: 'routing allow', error: error instanceof Error ? error.message : String(error) }) }
       }
     }
     rules.guard?.(current, candidate, origin)

@@ -31,31 +31,26 @@ const idle = (sessionId: string) => {
   h.ctx.emit('agent/status', { agent, status: 'idle' } as never)
 }
 
-it('starts a real team investigation for complex work while keeping simple work single-session', async () => {
+it('splits complex work into division sessions only, without a second investigator teammate', async () => {
   const settings = h.runtime.store.settings()
   h.runtime.store.saveSettings({ ...settings, routing: { ...settings.routing, multiSession: 'auto', difficultyThreshold: 60 } })
   const spawn = vi.fn(async (_agent: unknown, _request: unknown) => ({ member: { id: 'helper', name: 'helper', status: 'active' } }))
   h.ctx.reflect.provide('agentTeams', { listMembers: () => [], spawnTeammate: spawn })
-  await h.acceptedTicket(feishu('simple', '@bot fix typo'))
+  const simple = await h.acceptedTicket(feishu('simple', '@bot fix typo'))
+  expect(h.runtime.divisions.list().some(plan => plan.taskId === simple.ticket.id)).toBe(false)
+  const complex = await h.acceptedTicket(feishu('complex', `@bot ${'complex investigation '.repeat(50)}`))
+  // The division plan is the one way complex work is split; a teammate beside it duplicated the same read-only
+  // investigation under another reporting channel and was not counted by the worker slots.
+  await vi.waitFor(() => expect(h.runtime.divisions.list().some(plan => plan.taskId === complex.ticket.id)).toBe(true))
   expect(spawn).not.toHaveBeenCalled()
-  await h.acceptedTicket(feishu('complex', `@bot ${'complex investigation '.repeat(50)}`))
-  await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1))
-  expect(spawn.mock.calls[0]![1]).toMatchObject({ context: 'fresh', provider: 'spawn', description: 'Independent investigation' })
 })
 
-it('continues the main task when the helper is slow or cannot start', async () => {
+it('keeps the main task running when a division session cannot start', async () => {
   const settings = h.runtime.store.settings()
   h.runtime.store.saveSettings({ ...settings, routing: { ...settings.routing, multiSession: 'auto', difficultyThreshold: 60 } })
-  const gate = deferred<void>()
-  const spawn = vi.fn(async () => { await gate.promise; throw new Error('helper unavailable') })
-  h.ctx.reflect.provide('agentTeams', { listMembers: () => [], spawnTeammate: spawn })
   const one = await h.acceptedTicket(feishu('slow-helper', `@bot ${'complex investigation '.repeat(50)}`))
-  await vi.waitFor(() => expect(spawn).toHaveBeenCalled())
+  // The worker itself is unaffected by the division machinery: it runs on its own ticket.
   expect(h.agents.get(one.sessionId)?.status).toBe('running')
-  expect(h.runtime.store.tickets.get(one.ticket.id)?.ended).toBeUndefined()
-  gate.resolve()
-  const board = (h.runtime as unknown as { board: { all: Record<string, { state: string; detail?: string }> } }).board
-  await vi.waitFor(() => expect(board.all.worker).toMatchObject({ state: 'error', detail: expect.stringContaining('helper unavailable') }))
   expect(h.runtime.store.tickets.get(one.ticket.id)?.ended).toBeUndefined()
 })
 

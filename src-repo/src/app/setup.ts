@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { UserError } from '../core/index.ts'
 import { SETUP_FIELDS, githubAuthEnvironment, resolveDeployment, resolveFeishuBot, resolveMail, resolveOneBot, workerProbe,
   type Deployment, type Machine } from '../deployment.ts'
-import { agentVariables, applyEnvironment, verifyEnvironment, withoutDirectory, workerBin, writeEnvironment } from '../infra/environment.ts'
+import { agentVariables, applyEnvironment, verifyEnvironment, withoutDirectory, workerBin, workerEnvironment, writeEnvironment } from '../infra/environment.ts'
 import type { Settings, SettingsBlock } from '../policy.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
 
@@ -33,6 +33,8 @@ export class Setup {
   /** 启动瞬间捕获的宿主环境变量快照（用于在隔离清理前保留 GH_TOKEN 等等价凭证回退）。 */
   private readonly hostEnv: Record<string, string | undefined>
   private restoreEnvironment?: () => void
+  /** The environment every command this plugin spawns runs with once setup resolved, or undefined while it has not. */
+  private workerEnv?: Record<string, string>
   constructor(private readonly host: SetupHost) {
     this.path = withoutDirectory(process.env.PATH ?? '', workerBin(host.machine.stateDir))
     this.variables = agentVariables(host.machine.stateDir)
@@ -47,6 +49,13 @@ export class Setup {
     if (!this.resolved) throw new Error(`dsh-superagent is waiting for setup: ${this.problem?.detail ?? 'setup has not run'}`)
     return this.resolved
   }
+  /**
+   * Variables a spawned command needs beyond the ambient environment, or undefined when the plugin is not isolating.
+   *
+   * With `isolateEnvironment` the worker variables travel with each spawn instead of being written into this process, so
+   * probes, prepare commands and directory checks all pass this explicitly.
+   */
+  get spawnEnvironment(): Record<string, string> | undefined { return this.workerEnv }
   configured(): boolean { return this.resolved !== undefined }
   /** Resolve deployment accounts and apply the worker environment, recording `SetupError` failures in `problem`/`feishuProblem` and rethrowing unexpected errors. */
   async run(settings: Settings): Promise<boolean> {
@@ -115,8 +124,14 @@ export class Setup {
     }
     await writeEnvironment(resolved, settings.executor.blockedCommands).catch(machineProblem)
     const githubAuth = githubAuthEnvironment(resolved)
-    this.restoreEnvironment = applyEnvironment({ ...this.variables, ...(githubAuth ?? {}) }, machine.stateDir, this.path)
-    await verifyEnvironment(resolved, context.subprocess, lifetime).catch((error: unknown) => {
+    const workerEnv = workerEnvironment({ ...this.variables, ...(githubAuth ?? {}) }, machine.stateDir, this.path)
+    // `isolateEnvironment` decides who gets the worker's variables: with it, every command this plugin spawns carries
+    // them explicitly and this process keeps its own `PATH`, `gh` and git configuration, so other plugins are untouched.
+    // Without it the old behaviour applies, for a host whose subprocess runtime cannot take an explicit environment.
+    const isolate = machine.isolateEnvironment.get()
+    this.workerEnv = isolate ? workerEnv : undefined
+    if (!isolate) this.restoreEnvironment = applyEnvironment({ ...this.variables, ...(githubAuth ?? {}) }, machine.stateDir, this.path)
+    await verifyEnvironment(resolved, context.subprocess, lifetime, this.workerEnv).catch((error: unknown) => {
       this.restore()
       machineProblem(error)
     })
