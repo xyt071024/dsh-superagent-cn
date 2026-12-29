@@ -1275,7 +1275,7 @@ it('drops a message only when its conversation is gone or not listened to, newes
   queue('ignored-reply', { chatId: 'oc_elsewhere', messageId: 'om_10' })
   await runtime.sendReplies()
   expect([runtime.store.replyStatus('off-reply'), runtime.store.replyStatus('ignored-reply')]).toEqual(['pending', 'pending'])
-  // Once the Source is on again, the messages that waited go out or are dropped when they are tried again, after 5 seconds.
+  // Under the router preset, shell foreground budget is 20s and job waits up to 30s are allowed; longer waits background.
   runtime.store.saveSettings(settings)
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 5000 })
   try { await runtime.sendReplies() } finally { vi.useRealTimers() }
@@ -1505,8 +1505,8 @@ it('refuses the main Session a bash command that runs sleep and a long job wait,
   expect(main(timed('gh api repos/acme/widgets/pulls', { timeoutMs: 120_000 }))).toMatch(/^Reports/)
   expect(main(timed("python3 -c 'import time;time.sleep(240)'", { timeoutMs: 600_000 }))).toMatch(/^Reports/)
   expect(main(timed('gh api repos/acme/widgets/pulls', { timeoutMs: 20_000 }))).toBeUndefined()
-  // Under the router preset, the shell moves a command without a timeout to a background job after 5 seconds, and a job
-  // wait without one ends after 5 seconds too; a longer job wait waits for nothing that arrives that way.
+  // Under the router preset, shell foreground budget is 20s and job waits up to 30s are allowed; longer waits background.
+  // Under the router preset, shell foreground budget is 20s and job waits up to 30s are allowed; longer waits background.
   expect(main(timed('gh pr checks 7 --watch'))).toBeUndefined()
   expect(main({ name: 'job_output', arguments: { job_id: 'j', wait: true } })).toBeUndefined()
   expect(main({ name: 'job_output', arguments: { job_id: 'j', wait: true, timeout_ms: 30_000 } })).toMatch(/^Reports/)

@@ -36,9 +36,9 @@ it('defines the worker preset Executor Sessions run under, with a shell that mov
   expect(preset.id).toBe(WORKER_PRESET)
   const plugins = flat(preset.plugins)
   const named = (name: string) => plugins.filter(row => row.name === name).map(row => row.config)
-  expect(named('@deepseek-ai/dsh-bash-sandbox')).toEqual([{ timeoutMs: 5000, maxTimeoutMs: 5000 }])
-  expect(named('@deepseek-ai/dsh-pwsh-sandbox')).toEqual([{ timeoutMs: 5000, maxTimeoutMs: 5000 }])
-  expect(named('@deepseek-ai/dsh-tool-jobs')).toEqual([{ waitTimeoutMs: 5000, maxWaitTimeoutMs: 5000 }])
+  expect(named('@deepseek-ai/dsh-bash-sandbox')).toEqual([{ timeoutMs: 20000, maxTimeoutMs: 20000 }])
+  expect(named('@deepseek-ai/dsh-pwsh-sandbox')).toEqual([{ timeoutMs: 20000, maxTimeoutMs: 20000 }])
+  expect(named('@deepseek-ai/dsh-tool-jobs')).toEqual([{ waitTimeoutMs: 15000, maxWaitTimeoutMs: 15000 }])
   expect(named('@deepseek-ai/dsh-tool-web')).toEqual([expect.objectContaining({ fetch: false })])
   // Spawned subagents run under standard, whose shell moves a command to the background only after 60 s; forked ones, which would run under
   // this preset, are left out.
@@ -103,11 +103,11 @@ it('defines the router preset the main Session and auto-division chats run under
   expect(router.order).toBe(91)
   const plugins = flat(router.plugins)
   const named = (preset: Row[], name: string) => preset.filter(row => row.name === name).map(row => row.config)
-  // The worker keeps its 5-second shell: a background ticket must not hold a step. The router waits 20 seconds in the
+  // The worker shell foreground budget is 20 seconds (15 s job wait), matching the router so builds/tests stay in turn. The router waits 20 seconds in the
   // foreground, so an ordinary build or test command stays in the turn that asked for it instead of becoming a job.
   for (const name of ['@deepseek-ai/dsh-bash-sandbox', '@deepseek-ai/dsh-pwsh-sandbox']) {
     expect(named(plugins, name), name).toEqual([{ timeoutMs: 20000, maxTimeoutMs: 20000 }])
-    expect(named(flat(worker.plugins), name), name).toEqual([{ timeoutMs: 5000, maxTimeoutMs: 5000 }])
+    expect(named(flat(worker.plugins), name), name).toEqual([{ timeoutMs: 20000, maxTimeoutMs: 20000 }])
   }
   expect(named(plugins, '@deepseek-ai/dsh-tool-jobs')).toEqual([{ waitTimeoutMs: 15000, maxWaitTimeoutMs: 15000 }])
   // The tools it keeps: skill, bash, the job tools, and the file tools with writes, edits and search, so a chat that

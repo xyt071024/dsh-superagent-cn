@@ -43,6 +43,9 @@ export interface Api {
   'POST connect/onebot/discover': { response: unknown }
   'POST connect/onebot/qr': { body: { endpoint: string }; response: unknown }
   'POST connect/onebot/status': { body: { endpoint: string; token?: string; kind?: string }; response: unknown }
+  'POST connect/onebot/bridge-start': { body?: { force?: boolean; kind?: 'qq' | 'wechat' | 'wecom'; signApiUrl?: string; signToken?: string }; response: unknown }
+  'POST connect/onebot/bridge-poll': { body?: { kind?: string }; response: unknown }
+  'POST connect/feishu/auto': { body: { appId: string; appSecret: string; brand?: string }; response: unknown }
   'GET live-models': { response: { sessions: { id: string; label: string; kind: string; provider: string; model: string; reasoningEffort?: string }[] } }
   'GET settings': { response: SettingsView }
   'POST sources/:id/labels': { response: { added: string[] } }

@@ -188,7 +188,7 @@ describe('eval', () => {
     expect(h.requests.map(candidate => candidate.thread.key)).toEqual(['chat:A', 'chat:B'])
   })
   it('counts an Eval\'s deadline from its delivery, queues its Triggers again twice when it expires, then records it unavailable', async () => {
-    const h = harness()
+    const h = harness({ explicitFastPath: false })
     h.engine.receive(trigger('1')); h.pump()
     // A candidate the assessor's Session has not taken does not expire.
     h.tick(600); h.pump()
@@ -762,7 +762,7 @@ describe('interrupted assignments', () => {
 })
 describe('pause', () => {
   it('lets no Eval expire while processing is paused, and moves its deadline on by the pause\'s length', () => {
-    const h = harness()
+    const h = harness({ explicitFastPath: false })
     h.engine.receive(trigger('1')); h.pump()
     h.engine.candidateDelivered(h.requests[0]!.evalId)
     const deadline = Date.parse(h.repo.threads.get('chat:t1')!.evaluating!.deadline)
@@ -1327,7 +1327,7 @@ describe('gaps', () => {
     expect(() => h.engine.reply({ purpose: 'result', ticketId: stopped, text: 'x' })).toThrow(new UserError('notReady'))
   })
   it('keeps an Eval\'s deadline on a repeated delivery, refuses to queue a held Trigger again, and puts expired Triggers first', () => {
-    const h = harness()
+    const h = harness({ explicitFastPath: false })
     h.engine.receive(trigger('1')); h.pump()
     const evalId = h.requests[0]!.evalId
     h.engine.candidateDelivered(evalId)

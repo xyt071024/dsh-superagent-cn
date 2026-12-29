@@ -6,6 +6,48 @@
 
 因为插件通过 bundle 打进 DSH profile，升级前请先备份 `<stateDir>/orchestrator.sqlite`：被新版本迁移过的数据库，旧版本打不开。
 
+本版补齐了 v0.4.5 在长任务上下文接力、多会话协作调度和开箱连接上尚未闭合的部分：普通聊天纳入自动压缩与跨会话接力管理，分工之间支持上游失败不卡死的依赖推进、全局并发预算和代码级验收门禁，并提供不依赖本机 QQ 客户端的内置纯协议 QQ 桥一键下载与扫码入口。
+
+### 新增
+
+- **普通聊天窗口的自动压缩与跨会话接力**：所有顶层普通聊天自动纳入 `ContextArchiver` 监测范围（不改动其工具集与系统提示词）。新增 `budget.archiveMode`（默认 `hybrid`）：普通短任务在达到 `budget.archivePercent`（默认 60%）时原地压缩，不弹出多余新窗口；消息轮数达到 `budget.relayMinTurns`（默认 20 轮）以上的长对话才在同一工作区侧边栏开启新的 `chat-*` 会话接力，旧窗口输入自动转发到新会话。`archiveMode` 也可设为 `compact`（始终原地压缩）或 `always`（始终开新会话接力）。
+- **纯代码结构化交接快照**：跨会话交接摘要改为从会话事件确定性提取（`src/app/handover-snapshot.ts`），包含原始目标、最近请求、未完成的 TODO 清单、已修改/已读取文件列表、最近命令与测试结果、用户明确给出的约束（如「只改某文件」）以及失败路径，不调用额外总结模型，也不整段搬运输聊天流水。
+- **依赖失败不卡死 + 失败兜底唤醒**：下游分工的启动条件改为「上游全部到达终态（completed / failed / blocked / stopped）」。上游失败时，下游收到明确的上游失败原因与已有产出作为上下文继续推进自身可执行部分，并通知发起窗口，杜绝下游永久卡在 `waiting_deps`。
+- **全局并发预算与排队补位**：新增 `routing.globalMaxActive`（可选，默认取 `max(6, maxSessions, maxWorkers)`）。跨所有聊天窗口和工单统计正在运行的分工会话，超额分工进入 `queued` 队列，后台每 2 秒自动补位拉起。
+- **代码级完成验收门禁**：分工汇报 `completed` 时，插件自动检查 `acceptanceFiles`（或从分工说明提取的产出文件）是否存在且非空，并运行声明的 `verification_command` 或说明中指定的验证命令。验证失败把失败日志直接退回该分工会话返工，最多自动返工 `executor.divisionVerifyMaxRounds` 次（默认 2 次），超过后如实标记为 `failed`，不会冒充完成。
+- **内置纯协议 QQ 桥一键下载与扫码**：QQ 来源卡片新增「一键下载并启动内置 QQ 桥」。插件自动从国内 npm 镜像拉取约 8 MB 的官方纯协议引擎（无需本机安装 QQ 客户端），在本地拉起并以标准 OneBot v11 HTTP + WebSocket 适配层对外提供 `get_login_info`、收发消息、群列表、历史消息等接口。二维码直接显示在面板内，登录后自动回填 HTTP 地址、Token 与事件 WebSocket 地址并热保存上线。
+- **飞书凭据一键自动配置**：飞书来源卡片新增 AppID / App Secret 表单。插件在专属隔离目录初始化独立的 `lark-cli` 机器人配置（`strict-mode=bot`，不覆盖用户已有的飞书配置），验证机器人身份后自动保存并启用。
+- **协作短别名与提示简化**：自动分工协调会话提供 `task_split`、`task_send`、`task_status`、`task_list` 短别名工具（与 `orchestrator_dispatch` / `orchestrator_division_send` / `orchestrator_division_status` 等价），协调池收敛到文件、命令、搜索与分工工具。
+
+### 修复
+
+**1. 子会话权限硬编码为最高权限**
+
+旧实现（`src/app/sessions.ts`）在创建子代理、工单 worker 和分工对话时强制调用 `permissionPresets.set(..., 'danger-full-access')`，覆盖 profile 的权限设置。现已删除这三处硬编码覆盖，统一遵循 profile 的默认权限预设。
+
+**2. 分工会话允许嵌套再派子协调器**
+
+旧实现允许分工会话继续调用 `subagent` / `spawn_teammate` / `orchestrator_dispatch` 开下一层代理，容易形成多层重复协调。现已从分工会话白名单中移除这些嵌套协调工具，分工间协作统一通过分工内的消息与认领机制。
+
+**3. Shell 命令与后台等待守卫过严**
+
+旧实现拒绝 `timeoutMs > 30_000` 的前台命令和超过 5 秒的 `job_output` 等待，且 worker 预设 shell 强制 5 秒转后台，导致正常构建与测试频繁拆成多轮后台查询。现 worker 预设前台等待上限调整为 20 秒、`job_output` 默认 15 秒，正常路由会话允许最长 60 秒的显式超时，5 秒以内的常规等待不再被拦截。
+
+**4. 思考档位默认与协调角色不匹配**
+
+协调派单会话新增独立思考档位配置 `routing.coordinatorThinking`（默认 `medium`），避免路由派单消耗过多推理时间；执行与分工默认继续使用 `routing.thinking`（`auto` 模式上限仍为 `high`，绝不选 `max`；对不支持 `reasoningEffort` 的模型自动省略该字段）。
+
+**5. 评估超时重复重投烧模型**
+
+在默认快速路径开启时，超时的 Eval 不再把整批触发器反复塞回队列重跑多次，一次超时就如实记录为 `unavailable`，避免模型变慢时重复消耗数倍额度。
+
+### 已知限制
+
+- **OneBot 协议风控与签名服务**：内置纯协议桥已实现真实下载、进程拉起、HTTP/WS 网关与二维码读取，但当前腾讯 NTQQ 协议要求签名服务（Sign API）才能通过登录风控校验。用户需有可用的签名服务地址及对应凭据（插件面板可填，或直接使用已有的 NapCat / Lagrange / SnowLuma 网关地址连接）；未提供签名服务时桥进程无法拿到登录二维码，面板会如实展示错误原因。此部分未使用真实 QQ 号完成扫码登录实测。
+- **微信 / 企业微信**：仍需用户自备兼容 OneBot 网关，面板支持自动发现、连接与登录检测回填，不承诺一键内置扫码。
+- **macOS / Linux 整包**：已完成原生依赖装配与结构预检，未在真实 Mac / Linux 机器上实测运行。
+
+
 ## v0.4.5（2026-12-29）
 
 ### 运行时与渠道彻底解耦

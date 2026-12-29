@@ -200,6 +200,7 @@ export function OneBotConnectTools({ kind }: { kind: string }) {
   }
 
   return <div className="dt-connect-tools" style={{ padding: '4px 0 8px' }}>
+    {kind === 'qq' && <BundledBridgeBox kind={kind} />}
     <div className="dt-row-title" style={{ marginBottom: 6 }}>一键连接与扫码登录（扫完自动保存，不重启）</div>
     <div className="dt-row-buttons" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
       <Button variant="primary" size="sm" onClick={() => void discover()}>自动查找本机网关</Button>
@@ -244,4 +245,133 @@ export function LiveModelsSection() {
       </li>)}
     </ul>}
   </Section>
+}
+
+interface BridgePollView {
+  bridge?: { phase: string; percent: number; message: string; endpoint: string; downloadedBytes: number; totalBytes: number }
+  reachable?: boolean
+  loggedIn?: boolean
+  userId?: string
+  saved?: boolean
+  qr?: string
+  qrAgeSeconds?: number
+}
+
+/** Bundled self-contained pure-protocol OneBot bridge: one click downloads, starts, shows QR and auto-saves on scan. */
+export function BundledBridgeBox({ kind }: { kind: 'qq' | 'wechat' | 'wecom' }) {
+  const { call } = usePanel()
+  const { reload } = useSettings()
+  const [poll, setPoll] = useState<BridgePollView>()
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
+  const [signApiUrl, setSignApiUrl] = useState('')
+  const [signToken, setSignToken] = useState('')
+
+  useEffect(() => {
+    if (!running) return
+    let stop = false
+    const tick = async () => {
+      try {
+        const next = await call('POST connect/onebot/bridge-poll', { body: { kind } }) as BridgePollView
+        if (stop) return
+        setPoll(next)
+        if (next.loggedIn && next.saved) {
+          setRunning(false)
+          await reload()
+        }
+      } catch { /* keep polling */ }
+    }
+    void tick()
+    const timer = setInterval(() => void tick(), 2500)
+    return () => { stop = true; clearInterval(timer) }
+  }, [running, kind])
+
+  const start = async (force = false) => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await call('POST connect/onebot/bridge-start', { body: { force, kind, ...(signApiUrl.trim() ? { signApiUrl: signApiUrl.trim() } : {}), ...(signToken.trim() ? { signToken: signToken.trim() } : {}) } })
+      setRunning(true)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const b = poll?.bridge
+  return <div style={{ marginBottom: 12, padding: '10px 12px', border: '1px solid var(--dt-border, #3336)', borderRadius: 8 }}>
+    <div className="dt-row-title" style={{ marginBottom: 4 }}>一键启动独立 QQ 桥（自带协议运行时，不用本机先装 QQ 客户端）</div>
+    <p className="dt-hint" style={{ margin: '0 0 8px' }}>点下面按钮从国内 npm 镜像自动下载纯协议引擎（约 8 MB）并启动，在本机开启标准 OneBot 11 接口。手机 QQ 扫码成功后自动回填地址、Token 与事件 WebSocket 上线（不重启 DSH）。腾讯当前风控要求协议端配置签名服务（Sign API），有可用的签名服务地址和 Token 就填在下面；没有签名服务或已有 NapCat / SnowLuma / Lagrange 网关时，请直接用下方的「自动查找本机网关」连接。</p>
+    <details style={{ marginBottom: 8 }} open={Boolean(signApiUrl)}>
+      <summary className="dt-hint" style={{ cursor: 'pointer' }}>签名服务（Sign API）设置（已有签名服务时填写）</summary>
+      <div className="dt-row-buttons" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+        <input className="dt-input" value={signApiUrl} onChange={e => setSignApiUrl(e.target.value)} placeholder="签名服务地址，例如 https://sign.example.com/" style={{ minWidth: 260 }} />
+        <input className="dt-input" type="password" value={signToken} onChange={e => setSignToken(e.target.value)} placeholder="签名 Token（如服务需要）" style={{ minWidth: 200 }} />
+      </div>
+    </details>
+    <div className="dt-row-buttons" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <Button variant="primary" size="sm" disabled={busy || running} onClick={() => void start(false)}>
+        {running ? '正在运行 / 下载中…' : (b?.phase === 'ready' || poll?.reachable ? '启动并获取二维码' : '一键下载并启动内置 QQ 桥')}
+      </Button>
+      {(b?.phase === 'error' || (b?.phase === 'ready' && !running && !poll?.loggedIn)) &&
+        <Button size="sm" onClick={() => void start(true)}>重新下载/重启桥</Button>}
+      {running && !poll?.loggedIn && <Tag tone="neutral">扫码状态自动检测中</Tag>}
+      {poll?.loggedIn && <Tag tone="success">✓ 已登录 QQ {poll.userId ?? ''}{poll.saved ? '，已自动保存上线' : ''}</Tag>}
+    </div>
+    {b && b.message && <p className="dt-hint" role="status" style={{ marginTop: 8 }}>
+      {b.message}{b.phase === 'downloading' && b.totalBytes > 0 ? `（${Math.round(b.downloadedBytes / 1048576)} / ${Math.round(b.totalBytes / 1048576)} MB）` : ''}
+    </p>}
+    {running && !poll?.loggedIn && b?.phase === 'ready' && !poll?.qr && <p className="dt-hint">桥已启动，正在向腾讯服务器请求登录二维码，稍等几秒会自动显示…</p>}
+    {poll?.qr && !poll?.loggedIn && <div style={{ marginTop: 10 }}><img src={poll.qr} alt="QQ login QR code" style={{ maxWidth: 240, maxHeight: 240, background: '#fff', padding: 8 }} /></div>}
+    {error && <p className="dt-error">{error}</p>}
+  </div>
+}
+
+/** Feishu: paste AppID + AppSecret, verify bot identity in an isolated lark-cli profile and save (no manual CLI commands). */
+export function FeishuConnectTools() {
+  const { call } = usePanel()
+  const { reload } = useSettings()
+  const [appId, setAppId] = useState('')
+  const [appSecret, setAppSecret] = useState('')
+  const [brand, setBrand] = useState<'feishu' | 'lark'>('feishu')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [okMsg, setOkMsg] = useState<string>()
+
+  const submit = async () => {
+    setBusy(true); setError(undefined); setOkMsg(undefined)
+    try {
+      const res = await call('POST connect/feishu/auto', { body: { appId, appSecret, brand } }) as { ok: boolean; error?: string; step?: string; name?: string; botId?: string; saved?: boolean }
+      if (!res.ok) {
+        setError(res.error || '配置校验未通过，请核对 AppID 与 App Secret')
+      } else {
+        setAppSecret('')
+        setOkMsg(`✓ 机器人「${res.name ?? ''}」凭据已校验通过并自动保存启用（独立配置，不影响你电脑上其它飞书工具，无需重启）。接下来把机器人拉进要接收消息的群，并在下方「接收的群」点「刷新群列表」勾选即可。`)
+        await reload()
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="dt-connect-tools" style={{ padding: '4px 0 8px' }}>
+    <div className="dt-row-title" style={{ marginBottom: 6 }}>填 AppID / AppSecret 一键开通（自动配置身份并校验，不用敲命令行）</div>
+    <p className="dt-hint" style={{ margin: '0 0 8px' }}>凭据写入插件专属隔离目录的 lark-cli 配置并设为纯机器人身份，不覆盖你本机已有的飞书配置。需要先在本机装有 lark-cli（未装会给出一条安装命令）。</p>
+    <div className="dt-row-buttons" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <input className="dt-input" value={appId} onChange={e => setAppId(e.target.value)} placeholder="App ID（cli_ 开头）" style={{ minWidth: 200 }} />
+      <input className="dt-input" type="password" value={appSecret} onChange={e => setAppSecret(e.target.value)} placeholder="App Secret" style={{ minWidth: 220 }} />
+      <select className="dt-input" value={brand} onChange={e => setBrand(e.target.value as 'feishu' | 'lark')}>
+        <option value="feishu">飞书（国内）</option>
+        <option value="lark">Lark（海外）</option>
+      </select>
+      <Button variant="primary" size="sm" disabled={busy || !appId || !appSecret} onClick={() => void submit()}>{busy ? '正在校验…' : '自动校验并开通'}</Button>
+      <a className="dt-field-link" href={brand === 'lark' ? 'https://open.larksuite.com/app' : 'https://open.feishu.cn/app'} target="_blank" rel="noreferrer noopener">打开应用后台获取凭据 ↗</a>
+    </div>
+    {error && <p className="dt-error">{error}</p>}
+    {okMsg && <p className="dt-hint" role="status">{okMsg}</p>}
+  </div>
 }

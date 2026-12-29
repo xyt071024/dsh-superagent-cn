@@ -29,7 +29,13 @@ async function supportedEfforts(ctx: Context, model: RoleModel): Promise<readonl
 /** The levels an automatic choice may pick from: everything the adapter lists, minus the ones above `high`. */
 function automaticChoices(supported: readonly Effort[] | undefined, hard: boolean): string | undefined {
   const allowed = (supported ?? []).filter(effort => !ABOVE_HIGH.has(effort.id.toLowerCase()))
-  // Adapter metadata is ordered from least to greatest, so the first entry is the cheapest and the last the strongest.
+  if (!allowed.length) return undefined
+  // Hard work gets `high` (capped at high); ordinary work prefers `low` for speed and falls back to `medium`.
+  const wanted = hard ? ['high', 'medium'] : ['low', 'medium']
+  for (const target of wanted) {
+    const found = allowed.find(effort => effort.id.toLowerCase() === target)
+    if (found) return found.id
+  }
   return (hard ? allowed.at(-1) : allowed[0])?.id
 }
 

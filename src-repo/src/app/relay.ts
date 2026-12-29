@@ -28,6 +28,7 @@ import { KV, type Relay } from '../kv.ts'
 import { key, type Ticket } from '../core/index.ts'
 import type { RoleModel } from '../policy.ts'
 import type { Store } from './store.ts'
+import { buildStructuredSnapshot } from './handover-snapshot.ts'
 
 /** How much of the old Session's transcript the summary carries, and how much of its assignment text. */
 const TRANSCRIPT_CHARS = 12_000, ASSIGNMENT_CHARS = 4_000
@@ -36,9 +37,12 @@ const IN_FLIGHT = ['prepared', 'created', 'summarised'] as const
 /** How many of the most recent messages the summary quotes. */
 const TRANSCRIPT_MESSAGES = 24
 /** The line separator the handover texts are written with, named so a builder reads as one document. */
+const clipBrief = (text: string, max: number): string => text.length <= max ? text : text.slice(0, max - 1) + '…'
 const NL = '\n'
 /** What this module needs from `Sessions`; a narrow slice keeps the dependency one-way. */
 export interface RelaySessions {
+  isChatCoordinator?(sessionId: string, candidate?: Agent): boolean
+  sessionModel?(sessionId: string): RoleModel | null
   ensure(id: string, cwd: string, title: string, role: 'orchestrator' | 'worker', hard?: boolean, ticketId?: string): Promise<Agent>
   ensureSubagent?(id: string, cwd: string, title: string, options: {
     parentId: string; ticketId?: string | undefined; slot?: number | undefined; model?: RoleModel | null | undefined; autoHard?: boolean | undefined
@@ -47,6 +51,9 @@ export interface RelaySessions {
     taskId: string; divisionId: string; model: RoleModel | null; autoHard?: boolean | undefined; workspaceId?: string | undefined
   }): Promise<Agent>
   subagentContext?(agent: Agent): { parentId?: string; ticketId?: string; slot?: number; model: RoleModel | null; autoHard?: boolean }
+  ensureChatRelay?(id: string, cwd: string, title: string, options: {
+    chatCoordinator: boolean; model: RoleModel | null; workspaceId?: string | undefined; agentPreset?: string | undefined
+  }): Promise<Agent>
   prompt(sessionId: string, requestId: string, text: string, mode: 'queue' | 'steer' | { inject: string }): Promise<void>
   holds(sessionId: string, requestId: string): Promise<boolean>
 }
@@ -156,6 +163,14 @@ export class SessionRelay {
    */
   restoreRoutes(): void {
     this.routes.clear()
+    for (const name of this.host.store.keys(KV.sessions.chatRelay)) {
+      const record = this.host.store.get(name)
+      if (!record) continue
+      for (const prev of record.previous) {
+        if (prev !== record.current) this.routes.set(prev, record.current)
+      }
+      this.routes.delete(record.current)
+    }
     for (const name of this.host.store.keys(KV.sessions.relay)) {
       const record = this.host.store.get(name)
       if (!record || record.stage !== 'committed') continue
@@ -446,6 +461,86 @@ export class SessionRelay {
    * has typed into it and no turn has taken the message up: the same reasons a ticket move is refused, because the
    * same thing would be lost.
    */
+  /**
+   * Hand an ordinary or interactive coordinator chat from a filled-up Session to a fresh top-level Session in the
+   * SAME workspace sidebar (never a hidden session). Preserves coordinator flag, model, preset and permissions, and
+   * forwards anything typed into the old window afterwards to the new one.
+   */
+  moveChatSession(fromSession: string, percent: number): Promise<MoveResult> {
+    return this.serialize(`chat:${fromSession}`, async () => {
+      const { store } = this.host
+      const root = (() => {
+        for (const name of store.keys(KV.sessions.chatRelay)) {
+          const rec = store.get(name)
+          if (rec?.current === fromSession) return name.slice(KV.sessions.chatRelay.prefix.length)
+        }
+        return fromSession
+      })()
+      const existing = store.get(KV.sessions.chatRelay(root))
+      const agent = this.host.context.agents.get(fromSession as SessionId)
+      if (!agent) return { refused: `Session ${fromSession} is not loaded` }
+      if (agent.status !== 'idle') return { refused: `Session ${fromSession} is still ${agent.status}` }
+      const typed = this.typed(agent)
+      if (typed !== undefined) return { refused: `unread input in ${fromSession}` }
+      const generation = (existing?.generation ?? 0) + 1
+      const target = `chat-${key(root, String(generation)).slice(0, 12)}-r${generation}`
+      const requestId = `handover:chat:${root}:g${generation}`
+      const events = await (async () => {
+        try { return (await (this.host.context.sessionController as unknown as { inspect(id: SessionId): Promise<{ events: readonly { type: string; data: unknown }[] }> }).inspect(fromSession as SessionId)).events }
+        catch { return undefined }
+      })()
+      if (!events) return { refused: 'transcript unreadable' }
+      const extra: string[] = []
+      if (this.host.sessions.isChatCoordinator?.(fromSession)) {
+        extra.push('This is an interactive division-coordination chat. You can use `task_split` (alias of orchestrator_dispatch) to open division sessions, `task_status` to check them, and `task_send` to message them.')
+      }
+      const summary = buildStructuredSnapshot({
+        events,
+        directory: (agent.session.header as { cwd?: string } | undefined)?.cwd ?? this.host.coordinatorCwd,
+        extraSections: extra,
+      })
+      let workspaceId: string | undefined
+      let cwd = (agent.session.header as { cwd?: string } | undefined)?.cwd || this.host.coordinatorCwd
+      try {
+        const registry = this.host.context.workspaceRegistry as { list?(): { id: string; path: string; sessionIds?: readonly string[] }[] } | undefined
+        const ws = registry?.list?.().find(w => w.sessionIds?.includes(fromSession))
+        if (ws) { workspaceId = ws.id; cwd = ws.path }
+      } catch { /* fallback to cwd */ }
+      const isCoord = this.host.sessions.isChatCoordinator?.(fromSession) ?? false
+      const preset = (agent.session.header as { agentPreset?: string } | undefined)?.agentPreset
+      const model = this.host.sessions.sessionModel?.(fromSession) ?? null
+      try {
+        if (!this.host.sessions.ensureChatRelay) return { refused: 'ensureChatRelay not wired' }
+        await this.host.sessions.ensureChatRelay(target, cwd, `对话接力 r${generation}`, { chatCoordinator: isCoord, model, ...(workspaceId ? { workspaceId } : {}), ...(preset ? { agentPreset: preset } : {}) })
+        if (!await this.host.sessions.holds(target, requestId)) {
+          await this.host.sessions.prompt(target, requestId, summary, { inject: 'structured handover snapshot from earlier context' })
+        }
+        if (!await this.host.sessions.holds(target, requestId)) return { refused: 'summary did not reach target session' }
+        const previous = [...(existing?.previous ?? []).filter(id => id !== target && id !== fromSession), fromSession]
+        store.atomic(() => {
+          store.set(KV.sessions.chatRelay(root), { root, current: target, previous, generation, requestId, at: new Date().toISOString() })
+        })
+        this.recordRoutes(previous, fromSession, target)
+        this.host.report(`chat ${fromSession} handed over to ${target} at ${Math.round(percent * 100)}% of context window`)
+        await this.activateChatRelay(target, requestId)
+        this.forward(fromSession, target)
+        return { moved: target }
+      } catch (error) {
+        return { refused: describe(error) }
+      }
+    })
+  }
+
+  private async activateChatRelay(target: string, handoverRequestId: string): Promise<void> {
+    const requestId = `activate:${handoverRequestId}`
+    try {
+      if (await this.host.sessions.holds(target, requestId)) return
+      await this.host.sessions.prompt(target, requestId, 'The handover snapshot above summarizes where this conversation stood. Continue from it; do not redo finished steps.', 'queue')
+    } catch (error) {
+      this.host.report(`chat handover committed to ${target}, but wake-up failed: ${describe(error)}`, 'error')
+    }
+  }
+
   moveCoordinator(fromSession: string, percent: number): Promise<MoveResult> {
     return this.serialize('master', async () => {
       const { store } = this.host
@@ -511,34 +606,13 @@ export class SessionRelay {
   private async digestCoordinator(fromSession: string, percent: number, generation: number): Promise<string | undefined> {
     let events: readonly { type: string; data: unknown }[]
     try { events = (await this.host.context.sessionController.inspect(fromSession as SessionId)).events } catch { return undefined }
-    const recent: string[] = []
-    for (const event of events) {
-      if (event.type !== 'user/message' && event.type !== 'assistant/message') continue
-      const data = event.data as { message?: { content?: unknown }; content?: unknown }
-      const body = textOf(event.type === 'user/message' ? data : data.message)
-      if (!body) continue
-      recent.push(`${event.type === 'user/message' ? 'the person said' : 'the coordinator said'}: ${body}`)
-    }
     const tickets = this.host.store.tickets.list().filter(ticket => !ticket.ended)
-    const head = [
-      `This is coordinator generation ${generation} of the same deployment, continuing because the earlier main`
-      + ` Session filled ${Math.round(percent * 100)}% of its context window. This is a handover, not a restart: the`
-      + ' conversation below already happened, so do not re-ask what it answers.',
-      '',
-      '## Work currently open',
-      ...tickets.length === 0 ? ['- (no open ticket)']
-        : tickets.slice(0, 20).map(ticket => {
-          const latest = ticket.assignments.at(-1)
-          const waiting = ticket.attention ? `, waiting on: ${ticket.attention.question}` : ''
-          return `- ${ticket.id}: ${ticket.title} (last assignment ${latest?.state ?? 'none'}${waiting})`
-        }),
-      '',
-      '## The conversation so far',
+    const extra = [
+      `Coordinator generation ${generation} continuing from ${fromSession} (${Math.round(percent * 100)}% of context window used).`,
+      '## Open tickets',
+      ...(tickets.length ? tickets.slice(0, 20).map(t => `- ${t.id}: ${t.title} (last assignment ${t.assignments.at(-1)?.state ?? 'none'}${t.attention ? `, waiting: ${t.attention.question}` : ''})`) : ['- (no open ticket)']),
     ]
-    const foot = ['', 'Carry on from here. Address the person as before; the panel now shows this Session.']
-    const budget = TRANSCRIPT_CHARS - head.join(NL).length - foot.join(NL).length
-    const tail = fit(recent.slice(-TRANSCRIPT_MESSAGES).join(NL + NL) || '(the earlier main Session recorded no messages)', Math.max(1_000, budget), 'the end')
-    return [...head, tail, ...foot].join(NL)
+    return buildStructuredSnapshot({ events, directory: this.host.coordinatorCwd, extraSections: extra })
   }
 
   /**
@@ -939,50 +1013,23 @@ export class SessionRelay {
     try {
       events = (await this.host.context.sessionController.inspect(fromSession as SessionId)).events
     } catch { return undefined }
-    const recent: string[] = []
-    for (const event of events) {
-      if (event.type !== 'user/message' && event.type !== 'assistant/message') continue
-      // Both events carry a message, but not at the same depth: user/message data is the message itself, while
-      // assistant/message data wraps one. Reading the wrong depth yields a message rather than its blocks, which is how
-      // an earlier attempt produced a summary that silently dropped every line of history.
-      const data = event.data as { message?: { content?: unknown }; content?: unknown }
-      const body = textOf(event.type === 'user/message' ? data : data.message)
-      if (!body) continue
-      recent.push(`${event.type === 'user/message' ? 'worker was told' : 'worker said'}: ${body}`)
-    }
-    const unassigned = this.readUnassignedTasks(fromSession)
-    if (unassigned === undefined) return undefined
+    const unassigned = this.readUnassignedTasks(fromSession) ?? []
     const latest = ticket.assignments.at(-1)
     const report = latest?.report
-    // Each part gets its own budget and is trimmed from its own old end. Slicing the assembled text instead is what
-    // dropped the newest progress: the tail is written last, so a plain truncation removes exactly the part that says
-    // where the work actually stopped.
-    const head = [
-      `This Session continues ticket ${ticket.id} ("${ticket.title}") in the same working directory, because its`
-      + ` earlier Session filled ${Math.round(percent * 100)}% of its context window. This is a handover, not a restart:`
-      + ' the work below already happened, so do not redo it.',
+    const extra = [
+      `Continuing ticket ${ticket.id} ("${ticket.title}") from ${fromSession} (${Math.round(percent * 100)}% context used). This is a handover, not a restart.`,
       '',
-      '## What the ticket asked for',
-      fit((ticket.execution?.assignment ?? '').trim() || '(the ticket records no assignment text)', ASSIGNMENT_CHARS, 'the start'),
+      '## Ticket brief',
+      fit((ticket.execution?.assignment ?? '').trim() || '(no assignment text)', ASSIGNMENT_CHARS, 'the start'),
       '',
-      '## Where it stands',
-      `- assignments so far: ${ticket.assignments.length}`
-      + (latest ? `; the latest is ${latest.state}${report ? `, last reporting "${report.state}: ${report.summary}"` : ''}` : ''),
-      `- working directory: ${ticket.execution?.directory ?? '(not chosen yet)'}`,
-      `- mandate strength: ${ticket.mandate.strength}`,
-      ...ticket.attention ? [`- waiting on a person: ${ticket.attention.question}`] : [],
-      ...ticket.undelivered.length ? [`- messages not yet delivered: ${ticket.undelivered.length}`] : [],
-      ...unassigned.length ? ['', '## Unassigned shared tasks carried over',
-        ...unassigned.slice(0, 20).map(task => `- [${task.id}] ${task.subject || task.id} (${task.status ?? 'pending'})`)] : [],
-      '',
-      '## The earlier Session\'s recent history',
+      '## Ticket state',
+      `- assignments: ${ticket.assignments.length}${report ? `; last report: ${report.state} — ${clipBrief(report.summary, 400)}` : ''}`,
+      `- working directory: ${ticket.execution?.directory ?? '(default)'}`,
+      ...ticket.attention ? [`- waiting on person: ${ticket.attention.question}`] : [],
+      ...ticket.undelivered.length ? [`- undelivered messages: ${ticket.undelivered.length}`] : [],
+      ...unassigned.length ? ['', '## Unassigned shared tasks', ...unassigned.slice(0, 15).map(t => `- [${t.id}] ${t.subject || t.id} (${t.status ?? 'pending'})`)] : [],
     ]
-    const foot = ['', 'Continue from here. Report to the main Session with orchestrator_report as usual.']
-    // The history keeps its newest lines: the most recent message is where the work stopped.
-    const budget = TRANSCRIPT_CHARS - head.join('\n').length - foot.join('\n').length
-    const tail = fit(recent.slice(-TRANSCRIPT_MESSAGES).join('\n\n')
-      || '(the earlier Session recorded no messages before the handover)', Math.max(1_000, budget), 'the end')
-    return [...head, tail, ...foot].join('\n')
+    return buildStructuredSnapshot({ events, goalHint: ticket.title, directory: ticket.execution?.directory, extraSections: extra })
   }
 
   private async digestSubagent(fromSession: string, percent: number, generation: number, subCtx: {
@@ -1020,46 +1067,24 @@ export class SessionRelay {
   private async digestDivision(plan: import('../kv.ts').TaskPlan, div: import('../kv.ts').DivisionRecord, fromSession: string, percent: number, generation: number): Promise<string | undefined> {
     let events: readonly { type: string; data: unknown }[]
     try { events = (await this.host.context.sessionController.inspect(fromSession as SessionId)).events } catch { return undefined }
-    const recent: string[] = []
-    for (const event of events) {
-      if (event.type !== 'user/message' && event.type !== 'assistant/message') continue
-      const data = event.data as { message?: { content?: unknown }; content?: unknown }
-      const body = textOf(event.type === 'user/message' ? data : data.message)
-      if (!body) continue
-      recent.push(`${event.type === 'user/message' ? 'user/coordinator said' : 'division said'}: ${body}`)
-    }
     const ownedItems = (plan.workItems ?? []).filter(item => item.ownerDivisionId === div.divisionId)
     const claimedItems = (plan.workItems ?? []).filter(item => item.assigneeDivisionId === div.divisionId)
-    const workItemLines: string[] = []
-    if (claimedItems.length > 0) {
-      workItemLines.push('', '## Claimed work items (preserve assignment & report back to owner)')
-      for (const item of claimedItems) {
-        workItemLines.push(`- [${item.itemId}] "${item.title}" status=${item.status} owner=${item.ownerDivisionId} (report back to ${item.ownerDivisionId} via orchestrator_division_submit_item)`)
-      }
-    }
-    if (ownedItems.length > 0) {
-      workItemLines.push('', '## Owned module work items')
-      for (const item of ownedItems) {
-        workItemLines.push(`- [${item.itemId}] "${item.title}" status=${item.status}${item.assigneeDivisionId ? ` assignee=${item.assigneeDivisionId}` : ''}${item.mergedBy ? ` mergedBy=${item.mergedBy}` : ''}`)
-      }
-    }
-    const head = [
-      `This Session continues division "${div.title}" (${div.divisionId}) of task ${plan.taskId} ("${plan.title}") generation ${generation}, because ${fromSession} filled ${Math.round(percent * 100)}% of its context window.`,
-      `- slot: ${div.slot}${div.model ? ` (${div.model.provider}/${div.model.model})` : ''}`,
-      `- working directory: ${plan.directory}${plan.workspaceId ? ` (workspace ${plan.workspaceId})` : ''}`,
-      `- origin coordinator session: ${plan.originSessionId}`,
-      `- status before handover: ${div.status}${div.latestProgress ? ` — ${div.latestProgress}` : ''}`,
+    const extra = [
+      `Continuing division "${div.title}" (${div.divisionId}) of task ${plan.taskId} ("${plan.title}"), generation ${generation}.`,
+      `- working directory: ${plan.directory}`,
+      `- status before handover: ${div.status}${div.latestProgress ? ` — ${clipBrief(div.latestProgress, 300)}` : ''}`,
       '',
       '## Division brief',
       fit(div.brief, ASSIGNMENT_CHARS, 'the start'),
-      ...workItemLines,
-      '',
-      '## The earlier division Session\'s recent history',
     ]
-    const foot = ['', 'Continue from here. Report progress and results using orchestrator_division_report.']
-    const budget = TRANSCRIPT_CHARS - head.join(NL).length - foot.join(NL).length
-    const tail = fit(recent.slice(-TRANSCRIPT_MESSAGES).join(NL + NL) || '(no messages recorded before handover)', Math.max(1_000, budget), 'the end')
-    return [...head, tail, ...foot].join(NL)
+    if (claimedItems.length || ownedItems.length) {
+      extra.push('', '## Work items owned or claimed')
+      for (const item of [...claimedItems, ...ownedItems]) {
+        extra.push(`- [${item.itemId}] ${item.title}: ${item.status} (owner=${item.ownerDivisionId}${item.assigneeDivisionId ? `, assignee=${item.assigneeDivisionId}` : ''})`)
+      }
+    }
+    extra.push('', 'Report completion or blockers with orchestrator_division_report.')
+    return buildStructuredSnapshot({ events, goalHint: div.brief, directory: plan.directory, extraSections: extra })
   }
 }
 

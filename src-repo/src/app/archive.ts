@@ -31,7 +31,16 @@ export interface ArchiverHost {
   /** 受管理的 Session（主会话与各工单会话），由 `Sessions` 维护。 */
   managed(): readonly { id: string; agent: Agent }[]
   /** 当前设置里的归档配置。 */
-  budget(): { percent: number; enabled: boolean }  /** 归档完成后把交接文本交给该 Session，以 steer 投递。 */
+  budget(): { percent: number; enabled: boolean; archiveMode?: 'compact' | 'hybrid' | 'always'; relayMinTurns?: number; cooldownMs?: number }
+  /** Hand a non-ticket chat (ordinary or chat-coordinator) session to a fresh top-level session in the same workspace. */
+  chatRelay?(sessionId: string, percent: number): Promise<{ moved: string } | { refused: string }>
+  /** True when a session is a coordinator (ticket router main session or interactive coordinator) that has its own relay. */
+  isCoordinator?(session: string): boolean
+  isPlainChat?(session: string): boolean
+  isChatCoordinator?(session: string): boolean
+  /** Count user/assistant turns in this session so `hybrid` mode knows whether it is a long-running session. */
+  turnCount?(session: string): number
+  /** 归档完成后把交接文本交给该 Session，以 steer 投递。 */
   steer(id: string, requestId: string, text: string): Promise<void>
   /** 归档结果写进健康面板，让人在界面上看得到。 */
   report(detail: string, state?: 'ready' | 'error'): void
@@ -112,9 +121,13 @@ export class ContextArchiver {
   }
 
   /** Serializes checks and waits for any active compaction to settle before stopping. */
+  private lastCooldownMs(): number { return this.lastCooldownValue ?? COOLDOWN_MS }
+  private lastCooldownValue?: number
+
   tick(): Promise<void> {
     const config = this.host.budget()
     if (!config.enabled || this.running || this.stopped) return Promise.resolve()
+    this.lastCooldownValue = config.cooldownMs ?? COOLDOWN_MS
     const running = this.check(config.percent)
     this.running = running
     return running.finally(() => { if (this.running === running) this.running = undefined })
@@ -124,7 +137,8 @@ export class ContextArchiver {
     for (const { id, agent } of this.host.managed()) {
       if (this.stopped) break
       if (agent.status !== 'idle' || this.busy.has(id)) continue
-      if (Date.now() - (this.last.get(id) ?? 0) < COOLDOWN_MS) continue
+      const cooldown = this.lastCooldownMs()
+      if (Date.now() - (this.last.get(id) ?? 0) < cooldown) continue
       // Compaction is normally isolated in the agent preset, not in the host's root context.
       const meter = (agent.ctx.get('tokenMeter') ?? this.host.context.get('tokenMeter')) as Meter | undefined
       const compaction = (agent.ctx.get('compaction') ?? this.host.context.get('compaction')) as Compaction | undefined
@@ -170,6 +184,28 @@ export class ContextArchiver {
     // Keep the session busy until the host actually settles, including if it ignores cancellation.
     const task = (async () => {
       try {
+        const cfg = this.host.budget()
+        const mode = cfg.archiveMode ?? 'hybrid'
+        const isPlain = this.host.isPlainChat?.(id) ?? false
+        const isChatCoord = this.host.isChatCoordinator?.(id) ?? false
+        const isChatLike = isPlain || isChatCoord
+        const turns = this.host.turnCount ? this.host.turnCount(id) : 0
+        const minTurns = cfg.relayMinTurns ?? 20
+        if (isChatLike && (mode === 'compact' || (mode === 'hybrid' && turns < minTurns))) {
+          await this.compactInPlaceShared(id, agent, compaction, meter, before, signal)
+          return
+        }
+        if (isChatLike && this.host.chatRelay) {
+          const answer = await this.host.chatRelay(id, before)
+          if ('moved' in answer && answer.moved) {
+            this.last.set(id, Date.now())
+            this.unchanged.delete(id)
+            this.host.report(`${id}: chat handed over to ${answer.moved} at ${Math.round(before * 100)}%`, 'ready')
+            return
+          }
+          await this.compactInPlaceShared(id, agent, compaction, meter, before, signal)
+          return
+        }
         // A ticket with a live Team or undelivered input cannot be moved without losing state, so the host answers
         // `undefined` and this falls through to compaction — the old behaviour, still correct, just not a handover.
         const ticketId = this.host.ticketOf(id)
@@ -253,4 +289,33 @@ export class ContextArchiver {
     try { await Promise.race([task, interrupted]) }
     finally { clearTimeout(timer); signal.removeEventListener('abort', stopWait) }
   }
+
+  private async compactInPlaceShared(id: string, agent: Agent, compaction: Compaction, meter: Meter, before: number, signal: AbortSignal): Promise<void> {
+    const result = await compaction.compactNow({ session: agent.session, runMaintenance: agent.runMaintenance.bind(agent) }, signal)
+    if (signal.aborted) return
+    if (result === null) {
+      this.unchanged.set(id, before)
+      this.host.report(`${id}: archive was unavailable; waiting for a meaningful change before retrying`, 'error')
+      return
+    }
+    const archivedAt = Date.now()
+    this.last.set(id, archivedAt)
+    const measured = this.share(meter, agent)
+    const after = measured ?? 0
+    if (measured !== undefined && measured >= before - 0.01) {
+      this.unchanged.set(id, measured)
+      this.host.report(`${id}: archive did not reduce context pressure; waiting for a meaningful change before retrying`, 'error')
+      return
+    }
+    this.unchanged.delete(id)
+    this.host.report(`${id}: archived at ${Math.round(before * 100)}%, now ${Math.round(after * 100)}%`)
+    await this.host.steer(id, `archived:${id}:${archivedAt}`,
+      `The earlier part of this Session was archived at ${Math.round(before * 100)}% of its context window `
+      + `(now ${Math.round(after * 100)}%). It is summarised in this history. Carry on with the work in progress: `
+      + `do not restart from the beginning or redo steps that already finished.`)
+  }
+}
+
+function ticketIdSafe(host: ArchiverHost, id: string): string | undefined {
+  try { return host.ticketOf(id) } catch { return undefined }
 }

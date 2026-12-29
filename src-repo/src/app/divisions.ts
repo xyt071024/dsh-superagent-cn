@@ -5,6 +5,7 @@
  * 并支持依赖自动唤醒、事件 ID 去重回报、持久待投递队列、并发原子合并、退回多轮复查、请求边界模型记录及 60% 接班路由。
  */
 import { execFile } from 'node:child_process'
+import { checkExpectedFiles, extractExpectedFiles, extractVerificationCommand } from './verification.ts'
 import { promisify } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -235,6 +236,21 @@ export function extractDeliverablesFromText(title: string, brief: string): Divis
   const specs: DivisionSpec[] = []
   const usedIds = new Set<string>()
 
+  // 0. 显式“分工1/分工一/任务1/第1个分工”或“第一个/第二个”拆分（支持同一行连写）
+  const tagged = [...compact.matchAll(/(?:分工|任务|子任务)\s*([0-9一二三四五六七八九十]+)\s*[：:，,、]?\s*([^；;\n]{4,160}?)(?=(?:[；;。]|$|(?:分工|任务|子任务)\s*[0-9一二三四五六七八九十]+))/g)]
+  if (tagged.length >= 2) {
+    for (const [idx, m] of tagged.entries()) {
+      const clause = m[2]!.trim().replace(/^(?:是|为)\s*/, '')
+      const { id, title: itemTitle } = inferDomainTrack(clause, usedIds, idx)
+      specs.push({
+        divisionId: id,
+        title: itemTitle,
+        brief: `Deliverable (${id}): ${clause}.\nContext: ${compact.slice(0, 3000)}\nReport progress and final deliverable using orchestrator_division_report.`,
+      })
+    }
+    return specs
+  }
+
   // 1. 显式“一人做 X / 一个对话负责 Y / 分别做 Z”分句
   const roleMatches = [...compact.matchAll(/(?:一人|一个(?:人|对话|会话|成员|分工|子任务)?|各自)(?:负责|做|处理|实现|开发|编写|完成)\s*([^，,；;。.\n]+)/g)]
     .map(m => m[1]!.trim())
@@ -252,7 +268,7 @@ export function extractDeliverablesFromText(title: string, brief: string): Divis
   }
 
   // 2. 显式编号或项目符号清单
-  const bulletMatches = [...compact.matchAll(/(?:^|\n)\s*(?:\d+[.)、]|[-*•])\s*([^\n]+)/g)]
+  const bulletMatches = [...compact.matchAll(/(?:^|[\n；;：:])\s*(?:\d+[.)、])\s*([^\n；;]+)|(?:^|[\n；;])\s*[-*•]\s*([^\n；;]+)/g)].map((m): [number, string] => [0, m[1] ?? m[2] ?? ''])
     .map(m => m[1]!.trim())
     .filter(s => s.length > 0 && s.length <= 160)
   if (bulletMatches.length >= 2) {
@@ -365,6 +381,10 @@ export class DivisionCoordinator {
   /** 内存级在途草稿投递表（按 draftId 索引），防止并发双确认重复调用外发回调。 */
   private readonly inFlightDraftDeliveries = new Map<string, Promise<ConfirmSpeculativeDraftResult>>()
 
+  private readonly launching = new Set<string>()
+  private readonly schedulerTimers = new Map<string, NodeJS.Timeout>()
+  private globalLaunching = 0
+
   constructor(private readonly host: DivisionsHost) {
     this.verificationRunner = host.verificationRunner
   }
@@ -405,6 +425,98 @@ export class DivisionCoordinator {
     return this.host.store.keys(KV.sessions.divisions)
       .map(name => this.host.store.get(name))
       .filter((plan): plan is TaskPlan => plan !== undefined)
+  }
+
+  /** Global cap on concurrently active division sessions across all tasks/windows. */
+  globalLimit(): number {
+    const r = this.host.store.settings().routing
+    if (r.globalMaxActive !== undefined) return r.globalMaxActive
+    return Math.max(6, Math.min(64, Math.max(r.maxSessions, this.host.store.settings().executor.maxWorkers)))
+  }
+
+  /** Count divisions currently running or actively launching across all persisted plans. */
+  globalActiveCount(): number {
+    let count = this.globalLaunching
+    const seenSessions = new Set<string>()
+    for (const plan of this.list()) {
+      for (const d of plan.divisions) {
+        if (d.status !== 'running' || seenSessions.has(d.sessionId)) continue
+        seenSessions.add(d.sessionId)
+        // Exclude plans that are stale from a closed ticket
+        const ticket = this.host.store.tickets.get(plan.taskId)
+        if (ticket?.ended) continue
+        const agent = this.host.context.agents.get(d.sessionId as import('@deepseek-ai/dsh-session').SessionId) as { status?: string } | undefined
+        // Count running divisions (or divisions whose turn is actively running in host), so freshly launched ones count immediately.
+        if (agent?.status !== 'idle' || !agent || d.deliveredEventIds.length === 0) count++
+      }
+    }
+    return count
+  }
+
+  /** Drain queued divisions once global concurrency slots free up, or unblock stale stuck ones. */
+  async drainQueue(): Promise<number> {
+    const limit = this.globalLimit()
+    let active = this.globalActiveCount()
+    if (active >= limit) return 0
+    let started = 0
+    const plans = [...this.list()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    for (const plan of plans) {
+      const fresh = this.host.store.get(KV.sessions.divisions(plan.taskId))
+      if (!fresh) continue
+      for (const div of fresh.divisions) {
+        if (active >= limit) break
+        const key = `${fresh.taskId}:${div.divisionId}`
+        if (div.status !== 'queued' || this.launching.has(key)) continue
+        this.launching.add(key)
+        this.globalLaunching++
+        try {
+          // Re-check inside launch reservation that it is still queued
+          let launchable = false
+          this.host.store.atomic(() => {
+            const p = this.host.store.get(KV.sessions.divisions(fresh.taskId))
+            const d = p?.divisions.find(x => x.divisionId === div.divisionId)
+            if (p && d && d.status === 'queued') {
+              d.status = 'pending'
+              d.updatedAt = now()
+              p.updatedAt = d.updatedAt
+              this.host.store.set(KV.sessions.divisions(fresh.taskId), p)
+              launchable = true
+            }
+          })
+          if (launchable) {
+            const latest = this.host.store.get(KV.sessions.divisions(fresh.taskId))!
+            const cur = latest.divisions.find(x => x.divisionId === div.divisionId)!
+            const outputs = cur.dependsOn.map(depId => {
+              const dep = latest.divisions.find(d => d.divisionId === depId)!
+              return { divisionId: dep.divisionId, title: dep.title, result: dep.result ?? dep.latestProgress ?? '(completed)' }
+            })
+            await this.launchDivision(latest, cur, outputs)
+            started++
+            active++
+          }
+        } finally {
+          this.launching.delete(key)
+          this.globalLaunching = Math.max(0, this.globalLaunching - 1)
+        }
+      }
+    }
+    return started
+  }
+
+  /** Start the lightweight background scheduler that drains queued divisions and unblocks failed dependency chains. */
+  startScheduler(): void {
+    const timer = setInterval(() => {
+      void this.drainQueue().catch(() => {})
+    }, 2000)
+    timer.unref?.()
+    ;(this as unknown as { __queueTimer?: NodeJS.Timeout }).__queueTimer = timer
+  }
+
+  stopScheduler(): void {
+    const timer = (this as unknown as { __queueTimer?: NodeJS.Timeout }).__queueTimer
+    if (timer) clearInterval(timer)
+    for (const t of this.schedulerTimers.values()) clearInterval(t)
+    this.schedulerTimers.clear()
   }
 
   /** 启动或恢复时扫描所有持久计划与在途投机草稿：补齐失败分工、重发待投递通知、核对崩溃遗留草稿与验证锁。 */
@@ -460,6 +572,38 @@ export class DivisionCoordinator {
    *   仅在存在未完成接班激活时恢复接班唤醒（M06-b）。
    * - 重发尚未送达主会话或分工的待投递通知，并确保待审或应开启的独立复查就绪（M07-j）。
    */
+  /**
+   * Decide whether a division's dependencies allow launch and build upstream deliverables.
+   * - No dependencies: ready immediately.
+   * - All dependencies `completed`: ready with clean deliverables.
+   * - Every dependency reached a terminal state (completed/failed/stopped/blocked) and at least one failed:
+   *   still ready — pass the failure reason to the downstream division so it can adapt, and never deadlock.
+   * - Any dependency still in flight (`running`, `waiting_deps`, `queued`, `pending`): not ready yet.
+   */
+  private upstreamResolution(plan: TaskPlan, div: DivisionRecord): {
+    ready: boolean
+    failedDeps: string[]
+    outputs: { divisionId: string; title: string; result: string }[]
+  } {
+    const deps = (div.dependsOn ?? []).map(depId => plan.divisions.find(d => d.divisionId === depId))
+    if (deps.length === 0) return { ready: true, failedDeps: [], outputs: [] }
+    const terminal = (status?: string) => status === 'completed' || status === 'failed' || status === 'stopped' || status === 'blocked'
+    if (!deps.every(d => d && terminal(d.status))) {
+      return { ready: false, failedDeps: [], outputs: [] }
+    }
+    const failedDeps: string[] = []
+    const outputs = deps.map(d => {
+      if (!d) return { divisionId: 'unknown', title: '(missing dependency)', result: 'DEPENDENCY MISSING from plan' }
+      if (d.status !== 'completed') {
+        failedDeps.push(d.divisionId)
+        return { divisionId: d.divisionId, title: `${d.title} [${d.status}]`,
+          result: `WARNING: upstream division did not complete (status=${d.status}). Reason/error: ${d.error ?? d.latestProgress ?? '(no reason given)'}. Proceed with your own scope using the available partial results below and note how you handled this gap.` }
+      }
+      return { divisionId: d.divisionId, title: d.title, result: d.result ?? d.latestProgress ?? '(completed)' }
+    })
+    return { ready: true, failedDeps, outputs }
+  }
+
   async reconcilePlan(taskId: string): Promise<TaskPlan> {
     const { store, sessions } = this.host
     await this.flushDeliveries(taskId)
@@ -476,9 +620,29 @@ export class DivisionCoordinator {
       if (currentDiv.status === 'completed' || currentDiv.status === 'stopped' || currentDiv.status === 'blocked') continue
       const maxAllowed = store.settings().routing.maxSessions
       if (currentDiv.slot >= maxAllowed) continue
-      const depsReady = currentDiv.dependsOn.every(depId =>
-        latest.divisions.find(d => d.divisionId === depId)?.status === 'completed')
-      if (!depsReady) continue
+      const upstream = this.upstreamResolution(latest, currentDiv)
+      if (!upstream.ready) continue
+      // Global concurrency budget: a non-running division that has not launched yet waits in `queued` when full.
+      if (currentDiv.status !== 'running') {
+        const globalLimit = this.globalLimit()
+        const freshPlan = store.get(KV.sessions.divisions(taskId)) ?? latest
+        const othersRunning = this.list().reduce((sum, p) => sum + (p.taskId === taskId ? freshPlan.divisions : p.divisions).filter(d => d.status === 'running').length, 0)
+        if (othersRunning >= globalLimit) {
+          if (currentDiv.status !== 'queued') {
+            store.atomic(() => {
+              const p = store.get(KV.sessions.divisions(taskId))
+              const row = p?.divisions.find(d => d.divisionId === div.divisionId)
+              if (p && row && row.status !== 'running' && row.status !== 'completed') {
+                row.status = 'queued'
+                row.updatedAt = now()
+                p.updatedAt = row.updatedAt
+                store.set(KV.sessions.divisions(taskId), p)
+              }
+            })
+          }
+          continue
+        }
+      }
 
       const targetSession = this.host.relay.route(currentDiv.sessionId)
       const isHandedOver = (currentDiv.generation ?? 1) > 1 || currentDiv.previousSessions.length > 0
@@ -494,7 +658,7 @@ export class DivisionCoordinator {
                 taskId: latest.taskId,
                 divisionId: currentDiv.divisionId,
                 model: currentDiv.model,
-                autoHard: latest.complexity.hard,
+                autoHard: true,
                 workspaceId: latest.workspaceId,
               })
             }
@@ -525,16 +689,44 @@ export class DivisionCoordinator {
       const hasAgent = !!this.host.context.agents.get(targetSession as SessionId)
       const started = hasAgent && await sessions.holds(targetSession, startReqId)
 
+      const isFailedDepRetry = currentDiv.status === 'failed' && currentDiv.deliveredEventIds.length === 0
+        && upstream.failedDeps.length > 0
+      if (isFailedDepRetry) continue
       const needsLaunch = (currentDiv.status === 'failed' && currentDiv.deliveredEventIds.length === 0)
         || currentDiv.status === 'waiting_deps'
         || currentDiv.status === 'pending'
         || (currentDiv.status === 'running' && !started)
       if (needsLaunch) {
-        const outputs = currentDiv.dependsOn.map(depId => {
-          const dep = latest.divisions.find(d => d.divisionId === depId)!
-          return { divisionId: dep.divisionId, title: dep.title, result: dep.result ?? dep.latestProgress ?? '(completed)' }
-        })
-        await this.launchDivision(latest, currentDiv, outputs)
+        if (upstream.failedDeps.length > 0 && !currentDiv.dependencyWarning) {
+          store.atomic(() => {
+            const p = store.get(KV.sessions.divisions(taskId))
+            const row = p?.divisions.find(d => d.divisionId === div.divisionId)
+            if (p && row) {
+              row.dependencyWarning = `Upstream dependency not completed: ${upstream.failedDeps.join(', ')}`
+              row.updatedAt = now()
+              p.updatedAt = row.updatedAt
+              store.set(KV.sessions.divisions(taskId), p)
+            }
+          })
+          const warnId = `dep-failed:${taskId}:${currentDiv.divisionId}:${upstream.failedDeps.join(',')}`
+          const latestNow = store.get(KV.sessions.divisions(taskId))
+          if (latestNow && !(latestNow.deliveredNotificationIds ?? []).includes(warnId) && !(latestNow.pendingDeliveries ?? []).some(d => d.id === warnId)) {
+            store.atomic(() => {
+              const p = store.get(KV.sessions.divisions(taskId))
+              if (!p) return
+              p.pendingDeliveries = [...(p.pendingDeliveries ?? []), {
+                id: warnId,
+                kind: 'origin',
+                targetSessionId: p.originSessionId,
+                requestId: `notify:${warnId}`,
+                text: `[dependency_upstream_failed] task=${p.taskId} division=${currentDiv.divisionId} (${currentDiv.title}) upstream=${upstream.failedDeps.join(',')} failed/blocked. The downstream division was started with explicit failure context so the task does not deadlock. Reassign or cancel the failed upstream via orchestrator_dispatch / task_send if needed.`,
+              }]
+              store.set(KV.sessions.divisions(taskId), p)
+            })
+            await this.flushDeliveries(taskId)
+          }
+        }
+        await this.launchDivision(latest, store.get(KV.sessions.divisions(taskId))?.divisions.find(d => d.divisionId === div.divisionId) ?? currentDiv, upstream.outputs)
       }
     }
 
@@ -809,7 +1001,7 @@ export class DivisionCoordinator {
           slot,
           revision: prevRev + 1,
           ...(resultHistory.length > 0 ? { resultHistory } : {}),
-          status: dependsOn.length === 0 ? 'running' : 'waiting_deps',
+          status: dependsOn.length === 0 ? 'pending' : 'waiting_deps',
           updatedAt: timestamp,
         })
         continue
@@ -830,7 +1022,7 @@ export class DivisionCoordinator {
         revision: priorRemoved + 1,
         model,
         modelCalls: [],
-        status: dependsOn.length === 0 ? 'running' : 'waiting_deps',
+        status: dependsOn.length === 0 ? 'pending' : 'waiting_deps',
         deliveredEventIds: [],
         createdAt: timestamp,
         updatedAt: timestamp,
@@ -961,6 +1153,22 @@ export class DivisionCoordinator {
     dependencyOutputs: { divisionId: string; title: string; result: string }[],
   ): Promise<void> {
     const { store, sessions } = this.host
+    const guardKey = `${plan.taskId}:${div.divisionId}`
+    if (this.launching.has(guardKey)) return
+    this.launching.add(guardKey)
+    try {
+      await this.launchDivisionInner(plan, div, dependencyOutputs)
+    } finally {
+      this.launching.delete(guardKey)
+    }
+  }
+
+  private async launchDivisionInner(
+    plan: TaskPlan,
+    div: DivisionRecord,
+    dependencyOutputs: { divisionId: string; title: string; result: string }[],
+  ): Promise<void> {
+    const { store, sessions } = this.host
     const targetSession = this.host.relay.route(div.sessionId)
     const startReqId = `division-start:${plan.taskId}:${div.divisionId}`
     try {
@@ -968,7 +1176,7 @@ export class DivisionCoordinator {
         taskId: plan.taskId,
         divisionId: div.divisionId,
         model: div.model,
-        autoHard: plan.complexity.hard,
+        autoHard: true,
         workspaceId: plan.workspaceId,
       })
       const depSection = dependencyOutputs.length > 0
@@ -1095,34 +1303,76 @@ export class DivisionCoordinator {
     verificationArgs?: string[] | undefined
   }): Promise<{ deduplicated: boolean; status: string; unblocked: string[]; reviewSessionId?: string }> {
     const { store } = this.host
-    // Code-level verification gate on completion: when the reporter names a verification command (or the task directory
-    // has an obvious test script and this is a code task), run it for real before recording `completed`. A failing command
-    // refuses the completion status and records `running` with the failure output instead, so a model cannot mark broken
-    // code done by writing "all tests passed" in prose.
-    if (input.state === 'completed') {
+    // Deterministic code-level verification gate on completion (no model judgement):
+    // checks declared output files exist & non-empty, runs verification command for real, and on failure reworks up
+    // to divisionVerifyMaxRounds (default 2) before marking the division `failed` honestly instead of `completed`.
+    const gateOutcome = await (async (): Promise<
+      { kind: 'pass' } | { kind: 'rework'; summary: string } | { kind: 'failed'; summary: string }
+    > => {
+      if (input.state !== 'completed') return { kind: 'pass' }
       const planBefore = store.get(KV.sessions.divisions(input.taskId))
-      const already = planBefore?.divisions.find(d => d.divisionId === input.divisionId)?.deliveredEventIds.includes(input.eventId)
-      if (!already && input.verificationCommand && !input.verificationCommand.trim().startsWith('echo ')) {
+      const divBefore = planBefore?.divisions.find(d => d.divisionId === input.divisionId)
+      if (!planBefore || !divBefore || divBefore.deliveredEventIds.includes(input.eventId)) return { kind: 'pass' }
+      const settings = store.settings()
+      if (settings.executor.divisionAutoVerify === false) return { kind: 'pass' }
+
+      const files = divBefore.acceptanceFiles ?? extractExpectedFiles(divBefore.brief)
+      const failures: string[] = []
+      if (files.length) {
+        const fCheck = checkExpectedFiles(planBefore.directory, files)
+        if (!fCheck.ok) failures.push(`Expected output file(s) missing or empty: ${fCheck.missing.join(', ')}`)
+      }
+
+      let command = input.verificationCommand ?? divBefore.verificationCommand
+      let args = input.verificationArgs ?? divBefore.verificationArgs ?? []
+      if (!command || command.trim().startsWith('echo ')) {
+        const extracted = extractVerificationCommand(divBefore.brief)
+        if (extracted.command) { command = extracted.command; args = extracted.args ?? [] }
+      }
+      if (command && !command.trim().startsWith('echo ')) {
         const res = await this.runVerification({
-          command: input.verificationCommand,
-          args: input.verificationArgs ?? [],
-          cwd: planBefore?.directory || '',
+          command, args,
+          cwd: planBefore.directory || '',
           taskId: input.taskId,
           itemId: `division:${input.divisionId}`,
           deliverableVersion: input.eventId,
           runId: input.eventId,
         } as Parameters<typeof this.runVerification>[0]).catch(error => ({ exitCode: 1, output: error instanceof Error ? error.message : String(error) }))
         if (res.exitCode !== 0) {
-          input = {
-            ...input,
-            state: 'progress',
-            summary: `[自动验证未通过，已退回继续修复] ${input.verificationCommand} 退出码 ${res.exitCode}。输出摘要：${(res.output ?? '').slice(0, 1500)}
-
-原汇报：${input.summary}`,
-          }
+          failures.push(`Verification command \`${command} ${args.join(' ')}\` exited with code ${res.exitCode}:\n${(res.output ?? '').slice(0, 2000)}`)
         }
       }
+
+      if (failures.length === 0) return { kind: 'pass' }
+
+      const reworkCount = (divBefore.verifyReworkCount ?? 0) + 1
+      const maxRounds = settings.executor.divisionVerifyMaxRounds ?? 2
+      const logText = failures.join('\n\n')
+      store.atomic(() => {
+        const p = store.get(KV.sessions.divisions(input.taskId))
+        const d = p?.divisions.find(x => x.divisionId === input.divisionId)
+        if (p && d) {
+          d.verifyReworkCount = reworkCount
+          d.lastVerificationLog = logText
+          d.updatedAt = now()
+          p.updatedAt = d.updatedAt
+          store.set(KV.sessions.divisions(input.taskId), p)
+        }
+      })
+      if (reworkCount <= maxRounds) {
+        // Deliver failure straight back to the division's own session so it fixes its work.
+        const reqId = `verify-rework:${input.taskId}:${input.divisionId}:${reworkCount}:${input.eventId}`
+        const target = this.host.relay.route(divBefore.sessionId)
+        const msg = `[自动验收未通过 · 第 ${reworkCount}/${maxRounds} 次返工] 代码级验收检查失败，不要再次直接报 completed，先修复以下问题并用新 event_id 重新汇报：\n\n${logText}`
+        await this.host.sessions.prompt(target, reqId, msg, 'queue').catch(() => {})
+        return { kind: 'rework', summary: `${msg}\n\n(原汇报：${input.summary})` }
+      }
+      return { kind: 'failed', summary: `[代码级验收未通过，已达最大自动返工次数 ${maxRounds}，如实标记为失败]\n${logText}\n\n(原汇报：${input.summary})` }
+    })()
+    if (gateOutcome.kind !== 'pass') {
+      input = { ...input, state: gateOutcome.kind === 'rework' ? 'progress' : 'failed', summary: gateOutcome.summary }
     }
+
     let alreadyRecorded = false
     let recordedStatus = ''
     const toWakeIds: string[] = []
@@ -1139,12 +1389,14 @@ export class DivisionCoordinator {
       const notifyReqId = `div-notify:${plan.taskId}:${div.divisionId}:${input.eventId}`
       // A completed division's report carries its full result back with it. Sending only the summary left the
       // coordinator with a one-line "done" and a second round trip to read what was actually delivered.
-      const body = input.state === 'completed' && input.result !== undefined && input.result !== input.summary
-        ? `${input.summary}
-
-## Result
-${input.result.slice(0, 12000)}`
-        : input.summary
+      const deliverableFiles = div.acceptanceFiles ?? extractExpectedFiles(div.brief)
+      const fileLines = deliverableFiles.length ? `\n\n## Output files\n${deliverableFiles.map(f => `- ${f}`).join('\n')}` : ''
+      const verifyLine = div.lastVerificationLog
+        ? `\n\n## Verification\nLast verification note: ${div.lastVerificationLog.slice(0, 800)}`
+        : (input.state === 'completed' ? `\n\n## Verification\nCode-level verification gate passed (expected files checked${div.verificationCommand ? `, command \`${div.verificationCommand}\`` : ''}).` : '')
+      const body = (input.state === 'completed'
+        ? (input.result !== undefined && input.result !== input.summary ? `${input.summary}\n\n## Result\n${input.result.slice(0, 12000)}` : input.summary)
+        : input.summary) + fileLines + verifyLine
       const notifyText = `[division_report] task=${plan.taskId} division=${div.divisionId} (${div.title}) state=${nextStatus} event_id=${input.eventId}\n${body}`
 
       if (!alreadyRecorded) {
@@ -1168,18 +1420,16 @@ ${input.result.slice(0, 12000)}`
         div.updatedAt = now()
         plan.updatedAt = div.updatedAt
 
-        if (div.status === 'completed') {
-          if (plan.review?.state === 'failed' && !plan.review.limitReached) {
-            const pendingRework = plan.review.reworkDivisionIds ?? []
-            plan.review.reworkDivisionIds = pendingRework.filter(id => id !== div.divisionId)
-          }
+        if (div.status === 'completed' && plan.review?.state === 'failed' && !plan.review.limitReached) {
+          const pendingRework = plan.review.reworkDivisionIds ?? []
+          plan.review.reworkDivisionIds = pendingRework.filter(id => id !== div.divisionId)
+        }
+        if (div.status === 'completed' || div.status === 'failed' || div.status === 'blocked') {
           for (const candidate of plan.divisions) {
-            if (candidate.status !== 'waiting_deps') continue
-            const ready = candidate.dependsOn.every(depId =>
-              plan.divisions.find(d => d.divisionId === depId)?.status === 'completed')
-            if (ready) {
-              candidate.status = 'running'
-              candidate.updatedAt = now()
+            if (candidate.status !== 'waiting_deps' && candidate.status !== 'queued') continue
+            const deps = candidate.dependsOn.map(depId => plan.divisions.find(d => d.divisionId === depId))
+            const allTerminal = deps.length > 0 && deps.every(d => d && (d.status === 'completed' || d.status === 'failed' || d.status === 'stopped' || d.status === 'blocked'))
+            if (allTerminal) {
               toWakeIds.push(candidate.divisionId)
             }
           }
@@ -1207,16 +1457,41 @@ ${input.result.slice(0, 12000)}`
     if (recordedStatus === 'completed') {
       await this.offerClaimableWorkItems(input.taskId, { triggerBy: input.divisionId })
     }
+    if (recordedStatus !== 'running') {
+      await this.drainQueue().catch(() => 0)
+    }
 
     for (const wakeId of toWakeIds) {
       const currentPlan = store.get(KV.sessions.divisions(input.taskId))
       const nextDiv = currentPlan?.divisions.find(d => d.divisionId === wakeId)
       if (!currentPlan || !nextDiv) continue
-      const outputs = nextDiv.dependsOn.map(depId => {
-        const dep = currentPlan.divisions.find(d => d.divisionId === depId)!
-        return { divisionId: dep.divisionId, title: dep.title, result: dep.result ?? dep.latestProgress ?? '(completed)' }
-      })
-      await this.launchDivision(currentPlan, nextDiv, outputs)
+      if (nextDiv.status !== 'waiting_deps' && nextDiv.status !== 'queued' && nextDiv.status !== 'pending') continue
+      const globalLimit = this.globalLimit()
+      const runningCount = this.list().reduce((sum, p) => sum + p.divisions.filter(d => d.status === 'running').length, 0)
+      const upstream = this.upstreamResolution(currentPlan, nextDiv)
+      if (runningCount >= globalLimit) {
+        store.atomic(() => {
+          const p = store.get(KV.sessions.divisions(input.taskId))
+          const row = p?.divisions.find(d => d.divisionId === wakeId)
+          if (p && row && (row.status === 'waiting_deps' || row.status === 'pending')) {
+            row.status = 'queued'
+            row.updatedAt = now()
+            p.updatedAt = row.updatedAt
+            store.set(KV.sessions.divisions(input.taskId), p)
+          }
+        })
+        continue
+      }
+      if (!upstream.ready) continue
+      if (upstream.failedDeps.length > 0 && !nextDiv.dependencyWarning) {
+        store.atomic(() => {
+          const p = store.get(KV.sessions.divisions(input.taskId))
+          const row = p?.divisions.find(d => d.divisionId === wakeId)
+          if (p && row) { row.dependencyWarning = `Upstream dependency not completed: ${upstream.failedDeps.join(', ')}`; p.updatedAt = now() }
+          store.set(KV.sessions.divisions(input.taskId), p)
+        })
+      }
+      await this.launchDivision(currentPlan, store.get(KV.sessions.divisions(input.taskId))?.divisions.find(d => d.divisionId === wakeId) ?? nextDiv, upstream.outputs)
     }
 
     const afterPlan = store.get(KV.sessions.divisions(input.taskId))

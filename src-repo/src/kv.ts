@@ -60,7 +60,7 @@ export interface Relay {
 }
 
 /** 复杂任务规划的分工会话状态。 */
-export type DivisionStatus = 'pending' | 'waiting_deps' | 'running' | 'blocked' | 'completed' | 'failed' | 'stopped'
+export type DivisionStatus = 'pending' | 'waiting_deps' | 'queued' | 'running' | 'blocked' | 'completed' | 'failed' | 'stopped'
 
 /** 分工会话在请求边界实际记录的模型与思考等级调用轨迹。 */
 export interface DivisionModelCall {
@@ -112,6 +112,17 @@ export interface DivisionRecord {
   /** 历次已完成修订的历史成果记录（M07-k）。 */
   resultHistory?: { revision: number; result: string; summary?: string | undefined; at: string }[] | undefined
   error?: string
+  /** Expected output files (relative to task directory or absolute) declared for code-level verification on completion. */
+  acceptanceFiles?: string[] | undefined
+  /** Shell command to run for verification when this division reports completed. */
+  verificationCommand?: string | undefined
+  verificationArgs?: string[] | undefined
+  /** Number of automatic rework rounds triggered by failed code-level verification. */
+  verifyReworkCount?: number | undefined
+  /** Failed verification log from the last rework round. */
+  lastVerificationLog?: string | undefined
+  /** Upstream dependency failure note (non-null when this division launched despite a failed dependency). */
+  dependencyWarning?: string | undefined
   /** 已处理的事件/回执 ID，用于去重并避免回报循环。 */
   deliveredEventIds: string[]
   /** 指针已切换但尚未确认完成唤醒的目标分工会话与代次（M06-a）。 */
@@ -402,6 +413,8 @@ export const KV = {
     teamModels: family<{ inherited: { provider: string; model: string; reasoningEffort?: string } | null; models: ({ provider: string; model: string; reasoningEffort?: string } | null)[]; overrides?: Record<string, { provider: string; model: string; reasoningEffort?: string }> | undefined; max: number; slots: Record<string, number>; autoHard?: boolean }, [ticket: string]>('team-models:'),
     /** 用户在普通聊天中显式启用 Super Agent 自动分工协调预设的持久标记（重启后自动恢复权限）。 */
     chatCoordinator: family<boolean, [session: string]>('chat-coordinator:'),
+    /** Durable handover pointer for ordinary / interactive chat sessions relayed to a new session. */
+    chatRelay: family<{ root: string; current: string; previous: string[]; generation: number; requestId: string; at: string } | undefined, [root: string]>('chat-relay:'),
     /**
      * The ticket a Session works on, written when the Session is created and kept for its whole life.
      *

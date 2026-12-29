@@ -315,9 +315,9 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
           reason: z.string().optional(),
           plan_key: z.string().optional(),
           divisions: z.array(z.object({
-            division_id: z.string(),
-            title: z.string(),
-            brief: z.string(),
+            division_id: z.string().optional(),
+            title: z.string().optional(),
+            brief: z.string().optional(),
             depends_on: z.array(z.string()).optional(),
           }).passthrough()).optional(),
         }),
@@ -335,18 +335,21 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
           const DivisionArg = z.object({
             division_id: z.string().optional(),
             divisionId: z.string().optional(),
-            title: z.string(),
-            brief: z.string(),
+            id: z.string().optional(),
+            title: z.string().optional(),
+            goal: z.string().optional(),
+            brief: z.string().optional(),
+            scope: z.string().optional(),
             depends_on: z.array(z.string()).optional(),
             work_items: z.array(WorkItemArg).optional(),
-          }).transform(raw => ({
-            division_id: raw.division_id ?? raw.divisionId ?? '',
-            title: raw.title,
-            brief: raw.brief,
+          }).passthrough().transform(raw => ({
+            division_id: raw.division_id ?? raw.divisionId ?? raw.id ?? '',
+            title: raw.title ?? (raw.goal ?? raw.brief ?? '').slice(0, 60),
+            brief: (raw.brief ?? raw.goal ?? '') + (raw.scope ? `\nScope: ${raw.scope}` : ''),
             depends_on: raw.depends_on,
             work_items: raw.work_items,
-          })).refine(value => value.division_id.length > 0, { message: 'division_id is required', path: ['division_id'] })
-          const parsedDivisions = args.divisions?.map(raw => DivisionArg.parse(raw))
+          })).refine(value => value.division_id.length > 0 && value.brief.trim().length > 0, { message: 'division_id and brief (or id and goal) are required', path: ['division_id'] })
+          const parsedDivisions = (args.divisions as unknown[] | undefined)?.map(raw => DivisionArg.parse(raw))
           const { plan, reused, extraSessions } = await host.divisions!.dispatch({
             taskId: args.task_id,
             title: args.title,

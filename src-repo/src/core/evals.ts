@@ -31,7 +31,7 @@ export function hasSettledWorkIntent(text: string): boolean {
 const reasonOf = (reason: string | Reason): Reason[] => [typeof reason === 'string' ? said(reason) : reason]
 const stronger = (a: Strength, b: Strength): Strength => a === 'explicit' || b === 'explicit' ? 'explicit' : 'inferred'
 /** How many times in a row an expired Eval queues its Triggers again before it is recorded unavailable. */
-const REQUEUES = 2
+const REQUEUES = 0
 
 /**
  * Evals runs the Evals of Threads: it batches a Thread's queued Triggers into one Eval, takes its strength, actor, and basis
@@ -55,7 +55,7 @@ export class Evals extends EnginePart {
     else if (evaluation.pausedAt) {
       evaluation.deadline = new Date(Date.parse(evaluation.deadline) + Date.parse(now) - Date.parse(evaluation.pausedAt)).toISOString()
       delete evaluation.pausedAt
-    } else if (evaluation.delivered && evaluation.deadline <= now) { this.expire(thread); return }
+    } else if (evaluation.delivered && evaluation.deadline <= now) { this.expire(thread, policy.explicitFastPath === false ? 2 : 0); return }
     else return
     this.repo.threads.save(thread)
   }
@@ -72,9 +72,9 @@ export class Evals extends EnginePart {
    * An Eval past its deadline queues its Triggers again for a fresh Eval, up to `REQUEUES` times in a row, so a busy
    * assessor does not drop requests; after that it is recorded unavailable.
    */
-  private expire(thread: Thread): void {
+  private expire(thread: Thread, requeues = 0): void {
     const expired = (thread.expired ?? 0) + 1
-    if (expired > REQUEUES) { this.finish(thread, thread.evaluating!, { kind: 'unavailable', reason: [{ code: 'timeout' }] }); return }
+    if (expired > requeues) { this.finish(thread, thread.evaluating!, { kind: 'unavailable', reason: [{ code: 'timeout' }] }); return }
     const { id, triggerIds } = thread.evaluating!
     delete thread.evaluating
     thread.expired = expired

@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.5-10b981?style=flat-square" alt="Release v0.4.5"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.6-10b981?style=flat-square" alt="Release v0.4.6"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -34,6 +34,8 @@
 ## 用起来大概是什么体验
 
 在 DSH 的工作区里新建一个聊天，把预设切成 **「Super Agent · 自动分工协调」**，然后像平时一样提需求就行。
+
+> 上限说明：`maxSessions`（默认 5，可调）限制**单个任务**能开多少个分工对话；同时运行的所有分工会话总数由全局并发 `routing.globalMaxActive` 统一约束，超出部分自动排队补位。
 
 - 小活（比如查个报错、改几行代码）它会直接留在当前聊天顺手做完，不会没事给你乱开一堆窗口烧 Token。
 - 碰到明显能拆成几块的复杂任务（比如后端接口、前端界面、回归测试分开推进），它会在**同一个工作区侧栏**开出对应的独立分工对话。每个窗口你都能随时点进去看它做到哪了，半路插话补充要求也行，懒得管就等主对话汇总。
@@ -57,7 +59,7 @@
 
 - **写代码不能自己给自己打勾。** 涉及改代码的工作项必须交出对应这一版改动的实测运行凭据，想糊弄过去走“人工确认”会被服务端直接拦掉（只有纯文档、调研类任务允许人工验收）。开了独立复查后，写代码的会话不能自审，单独拉一个只读会话挑刺，发现问题最多打回修三轮。
 - **快爆上下文了自动交棒，不失忆。** 不管是主会话、后台工单、子代理还是分工对话，上下文占到 **60%**（可调）就会整理意图、约束和最新进度，开下一代窗口接力往下跑（`r1 → r2 → r3`）。哪怕你后来习惯性往老窗口里接着发消息，插件也会帮你转到最新那一代去，不会对着死窗口喊话。
-- **长命令不卡死当前会话，普通命令也不白绕后台。** 后台工单会话的 shell 超过 5 秒自动转后台，不堵着外部新消息；你在用的自动分工聊天前台等 20 秒（构建、测试、`git` 通常直接跑完），减少没必要的后台往返。大仓库搜索带采样和 60 秒宽限，减少动不动 30 秒卡超时。
+- **长命令不卡死当前会话，普通命令也不白绕后台。** 后台工单会话的 shell 前台等 20 秒后再转后台；你在用的自动分工聊天前台同样等 20 秒（构建、测试、`git` 通常直接跑完），减少没必要的后台往返。大仓库搜索带采样和 60 秒宽限，减少动不动 30 秒卡超时。
 - **外部消息越不了权，回复不怕发重，崩溃也能秒接回来。** 接进来的 GitHub / IM / 邮件先过代码白名单和授权边界，路人的一条评论或网页里埋的提示词抬不动权限。要外发的内容先记本地 SQLite 发件箱（Outbox），需要你点头的草稿会等着确认，断网或暂停后恢复也只会真正发出一次。状态目录带 PID 感知锁，Windows 上直接强杀进程重启也不会被死锁卡住，更不会误删还在跑的活实例锁。
 
 <p align="center">
@@ -76,7 +78,7 @@
 | **官方 QQ 机器人** | 填腾讯开放平台机器人凭据，按授权范围收发 |
 | **飞书 / 邮箱（含 Gmail）** | 飞书走 `lark-cli`（支持富文本和图片，没绑 `appId` / `appSecret` 会直接报清楚）；邮箱走标准 IMAP 收信 + SMTP 发信 |
 
-**v0.4.5 起各渠道独立就绪**：QQ / 微信 / 企业微信 / 邮箱 / 官方 QQ 机器人只校验自己的配置，不再卡在 GitHub 登录检查上；修改这些渠道的配置会立刻跑一次连接检查，填错的网关地址或授权码当场报出来。
+**v0.4.6 起各渠道独立就绪**：QQ / 微信 / 企业微信 / 邮箱 / 官方 QQ 机器人只校验自己的配置，不再卡在 GitHub 登录检查上；修改这些渠道的配置会立刻跑一次连接检查，填错的网关地址或授权码当场报出来。
 
 **关于扫码和网关，说实话**：个人 QQ / 微信 / 企微接入的是兼容 OneBot 协议的第三方网关，扫码登录发生在**网关那一侧**，本插件不内置网关本体、也不直接出二维码。已经跑着网关的机器（比如 NapCat、Lagrange 或 SnowLuma 提供的 OneBot 端点），填好 `endpoint` 和 `token` 就能用；`eventEndpoint` 配了事件 WebSocket 才能实时收私聊。
 
@@ -104,11 +106,11 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 | 平台 | 文件 | 怎么启动 |
 |---|---|---|
-| **Windows x64**（自带 Node + DSH） | `Super-Agent-Bundled-Windows-x64-v0.4.5.zip` | 解压后运行 `start.cmd` |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.5.zip` | 解压后运行 `./start.sh` |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.5.zip` | 解压后运行 `./start.sh` |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.5.zip` | 解压后运行 `./start.sh` |
-| **已有 DSH 环境（仅装插件）** | `Super-Agent-Plugin-v0.4.5.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.5.tgz` |
+| **Windows x64**（自带 Node + DSH） | `Super-Agent-Bundled-Windows-x64-v0.4.6.zip` | 解压后运行 `start.cmd` |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.6.zip` | 解压后运行 `./start.sh` |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.6.zip` | 解压后运行 `./start.sh` |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.6.zip` | 解压后运行 `./start.sh` |
+| **已有 DSH 环境（仅装插件）** | `Super-Agent-Plugin-v0.4.6.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.6.tgz` |
 
 装完第一次跑，建议先在面板配好模型，去「超级代理人 → 设置」扫一眼分工上限和每日 Token 预算，然后找一个只读盘点任务（比如让它分头核对项目的 README、配置示例和更新日志再汇总）试一遍手感，顺手了再接外部账号。更多细节可以看 [安装说明](https://xyt071024.github.io/dsh-superagent-cn/install.html)。
 

@@ -319,6 +319,10 @@ Some generic modules still refer directly to GitHub or Feishu:
 | `src/app/passes.ts` | Passes, the pass scheduler |
 | `src/client/connect-panel.tsx` | GitHub Device Flow / token save, OneBot discovery / QR login tools, and live session model section in the panel |
 | `src/app/integrations.ts` | Token-only GitHub REST / Device Flow helpers and OneBot discovery, WebSocket and QR probing |
+| `src/app/handover-snapshot.ts` | Pure-code structured handover snapshot (goals, TODOs, edited files, verification results, constraints, failure paths) without LLM or transcript dumps |
+| `src/app/verification.ts` | Deterministic completion-gate helpers: expected output file non-empty checks and brief verification command extraction |
+| `src/app/onebot-bridge.ts` | Bundled pure-protocol QQ bridge: fetches `@acidify/yogurt-<platform>-<arch>` from npmmirror into `<stateDir>/bridge/yogurt`, spawns hidden, and hosts an embedded OneBot v11 HTTP/WebSocket adapter (`/get_login_info`, messaging, group list/history, Milky push events) plus `qrcode.png` reader |
+| `src/app/feishu-connect.ts` | Isolated lark-cli credential initialization (`AppID`/`AppSecret` via stdin, strict-mode bot) and wrapper script generation |
 | `src/app/panel-connect.ts` | PanelConnect, state for GitHub Device Flow and OneBot QR login sessions driven from the panel |
 | `src/app/panel-connect-helpers.ts` | Resolves the `gh` executable on PATH for persisting Device Flow tokens |
 | `src/app/outbox.ts` | The Outbox: the Engine's `Outbox` port, the receipts and the `reply` effects that send them |
@@ -427,6 +431,7 @@ The GitHub, Feishu, OneBot, mail and official QQ bot Sources have separate plugi
 | Test | Covers |
 | --- | --- |
 | `tests/runtime-v045.spec.ts` | v0.4.5 decoupling: GitHub-unconfigured QQ trigger to local worker to Outbox reply, explicit fast-path intent gating, offline OneBot save-after-reachability, and token-only GitHub REST |
+| `tests/runtime-v046.spec.ts` | Structured handover snapshots, hybrid archiving, global division concurrency limit, upstream failure non-deadlock, code-level completion gate, permission inheritance and effort tiers |
 | `tests/core-engine.spec.ts` | Domain rules on in-memory repositories: receiving, Eval, fan-out, resume and stop, interrupted Assignments, the pause, Policy changes, reports and outcomes, attaching, replies, failed deliveries and dismissed problems |
 | `tests/stage.spec.ts` | The Ticket stages, row by row |
 | `tests/policy.spec.ts` | Source scope, the gate, the admission table, Mandate revalidation, the Policy version, settings migrations and assessment outcomes |

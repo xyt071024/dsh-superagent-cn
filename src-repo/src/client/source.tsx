@@ -4,7 +4,7 @@ import type { FieldSpec } from '../sources/kind.ts'
 import { usePoll, type DroppedReply, type SourceStatusRow, type SourceView } from './api.ts'
 import { DisclosureRow, Dot, Icon, InfoTip, Switch, Tag } from './controls.tsx'
 import { SaveBar } from './draft.tsx'
-import { GithubConnectTools, OneBotConnectTools } from './connect-panel.tsx'
+import { GithubConnectTools, OneBotConnectTools, FeishuConnectTools } from './connect-panel.tsx'
 import { sourceMark } from './marks.ts'
 import { useAction, usePanel, usePanelData } from './provider.tsx'
 import type { ApiResponse } from '../app/api.ts'
@@ -46,6 +46,7 @@ function SourceCard({ source }: { source: SourceView }) {  const { t, call } = u
       </div>
       {source.id === 'github' && <GithubConnectTools sourceId={source.id} />}
     {['qq', 'wechat', 'wecom'].includes(source.id) && <OneBotConnectTools kind={source.id} />}
+      {source.id === 'feishu' && <FeishuConnectTools />}
     {problem && <div className="dt-row-buttons">
         <p className="dt-error" role="status"><SetupMessage problem={problem} lead /></p><CheckSetupButton />
       </div>}

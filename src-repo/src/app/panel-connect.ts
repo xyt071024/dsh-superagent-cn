@@ -12,6 +12,8 @@ import {
 } from './integrations.ts'
 import { resolveTokenDeployment, type Machine } from '../deployment.ts'
 import { resolveGhPath } from './panel-connect-helpers.ts'
+import { ensureOneBotBridgeStarted, readOneBotBridgeQr, getManagedBridgeStatus } from './onebot-bridge.ts'
+import { setupFeishuBotAuto } from './feishu-connect.ts'
 
 export interface DeviceSession {
   id: string
@@ -176,5 +178,41 @@ export class PanelConnect {
       }).then(() => { saved = true }).catch(() => { saved = false })
     }
     return { ...st, saved, ...(st.loggedIn ? { eventEndpoint: ((this.host.store.settings().sources[kind]?.config.eventEndpoint as string) || '') } : {}) }
+  }
+
+  /** Download + launch the bundled pure-protocol OneBot bridge (no QQ client needed), returning progress + token. */
+  async onebotBridgeStart(forceDownload = false, kind = 'qq', opts?: { signApiUrl?: string; signToken?: string }) {
+    const port = 32190
+    const prog = await ensureOneBotBridgeStarted(this.host.machine.stateDir, port, forceDownload, opts)
+    // Once logged in, auto-save into the requested source kind.
+    return { ...prog, kind }
+  }
+
+  onebotBridgeStatus(kind = 'qq', autoSave = false) {
+    const port = 32190
+    const prog = getManagedBridgeStatus(this.host.machine.stateDir, port)
+    const qr = readOneBotBridgeQr(this.host.machine.stateDir, port)
+    return { ...prog, qr: qr.qrcodeBase64, qrAgeSeconds: qr.ageSeconds, kind, autoSave }
+  }
+
+  /** Poll bridge login status and auto-save on success (reuses onebotStatus with the bridge's token). */
+  async onebotBridgePoll(kind = 'qq') {
+    const port = 32190
+    const prog = getManagedBridgeStatus(this.host.machine.stateDir, port)
+    const qr = readOneBotBridgeQr(this.host.machine.stateDir, port)
+    const st = await this.onebotStatus(prog.endpoint, prog.token, kind).catch(() => ({ reachable: false, authFailed: false, loggedIn: false, saved: false }))
+    return { bridge: prog, ...st, qr: qr.qrcodeBase64, qrAgeSeconds: qr.ageSeconds }
+  }
+
+  /** Feishu: validate AppID + AppSecret in an isolated lark-cli home and auto-save `sources.feishu` (enabled, cli wrapper). */
+  async feishuAutoSetup(body: { appId: string; appSecret: string; brand?: string }) {
+    const result = await setupFeishuBotAuto(this.host.machine.stateDir, body.appId, body.appSecret, body.brand ?? 'feishu')
+    if (!result.ok || !result.cli) return result
+    const current = this.host.store.settings().sources.feishu
+    await this.host.saveSource('feishu', {
+      enabled: true,
+      config: { ...(current?.config ?? {}), cli: result.cli },
+    })
+    return { ...result, saved: true }
   }
 }

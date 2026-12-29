@@ -288,6 +288,22 @@ function routes(runtime: HttpHost): Routes {
       }).parse(await body())
       return requireConnect(runtime).onebotStatus(input.endpoint, input.token ?? '', input.kind ?? 'qq')
     },
+    'POST connect/onebot/bridge-start': async ({ body }) => {
+      const input = z.object({
+        force: z.boolean().optional(), kind: z.enum(['qq', 'wechat', 'wecom']).optional(),
+        signApiUrl: z.string().trim().max(500).optional(), signToken: z.string().trim().max(200).optional(),
+      }).partial().parse(await body().catch(() => ({})))
+      const opts = input.signApiUrl !== undefined || input.signToken !== undefined ? { signApiUrl: input.signApiUrl, signToken: input.signToken } : undefined
+      return requireConnect(runtime).onebotBridgeStart(input.force ?? false, input.kind ?? 'qq', opts)
+    },
+    'POST connect/onebot/bridge-poll': async ({ body }) => {
+      const input = z.object({ kind: z.enum(['qq', 'wechat', 'wecom']).optional() }).partial().parse(await body().catch(() => ({})))
+      return requireConnect(runtime).onebotBridgePoll(input.kind ?? 'qq')
+    },
+    'POST connect/feishu/auto': async ({ body }) => {
+      const input = z.object({ appId: z.string().min(4).max(80), appSecret: z.string().min(4).max(120), brand: z.enum(['feishu', 'lark']).optional() }).parse(await body())
+      return requireConnect(runtime).feishuAutoSetup(input)
+    },
     'GET prompts': ({ query }) => { const { revision, offset } = PromptsQuery.parse(query); return promptsView(runtime, revision, offset) },
     'PUT prompts': async input => {
       const request = z.object({ config: z.unknown(), baseRevision: z.number().int().nonnegative() }).parse(await promptBody(input))

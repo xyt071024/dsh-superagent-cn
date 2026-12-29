@@ -179,7 +179,21 @@ export class Runtime extends Service implements SourceHost {
         report: (detail, state = 'ready') => archiveHealth.set({ state, detail, at: now() }) })
       // Archiving covers every decorated Session, subagents and division sessions included.
       this.archiver = new ContextArchiver({ context: ctx, managed: () => sessions.archivable(),
-        budget: () => ({ enabled: store.settings().budget.archiveEnabled, percent: store.settings().budget.archivePercent }),
+        budget: () => {
+          const b = store.settings().budget
+          return { enabled: b.archiveEnabled, percent: b.archivePercent, ...(b.archiveMode ? { archiveMode: b.archiveMode } : {}),
+            ...(b.relayMinTurns !== undefined ? { relayMinTurns: b.relayMinTurns } : {}),
+            cooldownMs: (b.archiveCooldownSeconds ?? 180) * 1000 }
+        },
+        chatRelay: (sessionId, percent) => this.relay.moveChatSession(sessionId, percent),
+        isCoordinator: id => id === this.masterCurrent || sessions.isChatCoordinator(id),
+        isPlainChat: id => sessions.isPlainChat(id),
+        isChatCoordinator: id => id !== this.masterCurrent && sessions.isChatCoordinator(id),
+        turnCount: id => {
+          const agent = this.ctx.agents.get(id as SessionId)
+          if (!agent) return 0
+          return agent.session.snapshotEvents().filter(e => e.type === 'user/message' || e.type === 'assistant/message').length
+        },
         steer: (id, requestId, text) => sessions.prompt(id, requestId, text, 'steer'),
         report: (detail, state = 'ready') => archiveHealth.set({ state, detail, at: now() }),
         // A Session maps back to its ticket through the recorded owner, never by slicing its name: a handed-over
@@ -289,7 +303,9 @@ export class Runtime extends Service implements SourceHost {
   private async initialize(): Promise<void> {
     // Register management HTTP routes and session decorators before external-source setup completes so operators can
     // fix setup problems in the UI AND immediately use interactive workspace auto-division ("Super Agent · 自动分工协调").
-    this.disposers.push(registerHttp(this.ctx, this.httpHost()))
+    if (this.ctx.get('webServer')) {
+      this.disposers.push(registerHttp(this.ctx, this.httpHost()))
+    }
     this.sessions.install()
     // Run setup best-effort, then ALWAYS start the executor, passes, effects and main session. GitHub is only one of
     // seven entrypoints; an unconfigured `gh` login must never stop QQ, mail or workspace tickets from running.
@@ -311,6 +327,8 @@ export class Runtime extends Service implements SourceHost {
     this.passes.start()
     this.effects.start()
     this.archiver.start()
+    this.divisions.startScheduler()
+    void this.divisions.resume().catch(() => {})
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
   }
   /** Live model + reasoning effort per active session, read from each session's latest model selection or request header. */
@@ -352,7 +370,7 @@ export class Runtime extends Service implements SourceHost {
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
   private async shutdown(): Promise<void> {
-    this.closingFlag = true; const passes = this.passes.stop(); const archive = this.archiver.stop(); this.stopped.abort()
+    this.closingFlag = true; const passes = this.passes.stop(); const archive = this.archiver.stop(); this.divisions.stopScheduler(); this.stopped.abort()
     try {
       this.assessor.stop()
       // Every main-coordinator generation still loaded is stopped, not only the current one: an old window that is

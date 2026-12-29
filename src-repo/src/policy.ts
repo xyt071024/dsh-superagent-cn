@@ -121,7 +121,10 @@ export const RoutingConfigSchema = z.object({
   placement: z.enum(['background', 'foreground', 'ask']).default('background'),
   /** Reasoning effort handed to a Session; `auto` lets the difficulty estimate choose. */
   thinking: z.enum(['auto', 'low', 'medium', 'high']).default('auto'),
-  /** Ids ticked in the model allowance; empty means every model the profile already offers. */
+  /** Reasoning effort for the coordination/routing session itself (dispatching needs little thinking). */
+  coordinatorThinking: z.enum(['low', 'medium', 'high']).optional(),
+  /** Global cap on simultaneously running division + ticket worker sessions across all tasks/windows. */
+  globalMaxActive: z.number().int().min(1).max(64).optional(),  /** Ids ticked in the model allowance; empty means every model the profile already offers. */
   allow: z.array(ModelIdSchema).default([]),
   /** Estimates below this percentage run on the cheapest approved model; at or above it the strongest approved one. */
   difficultyThreshold: z.number().int().min(LIMITS.difficultyThreshold.min).max(LIMITS.difficultyThreshold.max).default(60),
@@ -138,7 +141,12 @@ export const BudgetConfigSchema = z.object({
   archiveEnabled: z.boolean().default(true),
   /** 到了窗口的百分之多少就归档；下限 20，避免刚开个头就归档。 */
   archivePercent: z.number().int().min(LIMITS.archivePercent.min).max(LIMITS.archivePercent.max).default(60),
-  /** 长任务要不要告诉用户；关掉就只在结束时说一次。 */
+  /** Archive strategy at archivePercent: 'compact' = always compact in place; 'hybrid' = compact short tasks in place, hand over long multi-stage ones to a new session; 'always' = always open a new session. */
+  archiveMode: z.enum(['compact', 'hybrid', 'always']).optional(),
+  /** Minimum number of user/assistant turns in a session before 'hybrid' opens a new session instead of compacting in place. */
+  relayMinTurns: z.number().int().min(1).max(200).optional(),
+  /** Minimum interval between two in-place compactions on the same session (seconds). */
+  archiveCooldownSeconds: z.number().int().min(30).max(3600).optional(),  /** 长任务要不要告诉用户；关掉就只在结束时说一次。 */
   notifyLongTask: z.boolean().default(true),
   /** 一个工单跑超过多少分钟算长任务。 */
   longTaskMinutes: z.number().int().min(LIMITS.longTaskMinutes.min).max(LIMITS.longTaskMinutes.max).default(10),
@@ -159,6 +167,12 @@ const CommandNameSchema = z.string().regex(/^[A-Za-z0-9._-]+$/).refine(name => n
 export const ExecutorConfigSchema = z.object({
   model: RoleModelSchema.nullable().default(null),
   reviewEnabled: z.boolean().default(false),
+  /** Auto-run file-existence + verification command checks when a division reports completed. */
+  divisionAutoVerify: z.boolean().optional(),
+  /** Max automatic rework rounds when division verification fails before reporting failed honestly. */
+  divisionVerifyMaxRounds: z.number().int().min(0).max(5).optional(),
+  /** Shell command timeout hint (ms) under which foreground commands may run before backgrounding. */
+  foregroundShellMs: z.number().int().min(1000).max(120000).optional(),
   maxWorkers: z.number().int().min(LIMITS.maxWorkers.min).max(LIMITS.maxWorkers.max).default(3),
   /**
    * Where a ticket's work directory is created; empty means `<stateDir>/work`.

@@ -350,6 +350,9 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'POST connect/onebot/discover': { answer: () => ({ bridges: [] }) },
   'POST connect/onebot/qr': { body: true, answer: () => ({ supported: false }) },
   'POST connect/onebot/status': { body: true, answer: () => ({ reachable: false, authFailed: false, loggedIn: false, saved: false }) },
+  'POST connect/onebot/bridge-start': { answer: () => ({ phase: 'idle', endpoint: '', token: '' }) },
+  'POST connect/onebot/bridge-poll': { answer: () => ({ reachable: false, loggedIn: false }) },
+  'POST connect/feishu/auto': { body: true, answer: () => ({ ok: false }) },
   'GET live-models': { answer: () => ({ sessions: [] }) },
   'GET settings': { answer: settingsView },
   'POST sources/:id/labels': { answer: () => {
