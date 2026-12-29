@@ -303,9 +303,11 @@ export class Runtime extends Service implements SourceHost {
   private async initialize(): Promise<void> {
     // Register management HTTP routes and session decorators before external-source setup completes so operators can
     // fix setup problems in the UI AND immediately use interactive workspace auto-division ("Super Agent · 自动分工协调").
-    if (this.ctx.get('webServer')) {
-      this.disposers.push(registerHttp(this.ctx, this.httpHost()))
-    }
+    // Mount management HTTP routes inside an optional service sub-scope: `ctx.inject` resolves whenever `webServer`
+    // exists (web profiles) and simply stays pending in headless profiles without blocking plugin activation.
+    this.ctx.inject(['webServer'], webCtx => {
+      webCtx.effect(() => registerHttp(webCtx, this.httpHost()))
+    })
     this.sessions.install()
     // Run setup best-effort, then ALWAYS start the executor, passes, effects and main session. GitHub is only one of
     // seven entrypoints; an unconfigured `gh` login must never stop QQ, mail or workspace tickets from running.
