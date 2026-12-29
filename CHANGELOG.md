@@ -40,7 +40,7 @@
    - 完成的分工汇报附带完整结果（上限 12000 字符），主会话不必再发一轮去取。
    - `orchestrator_dispatch` 在零分工时返回 `no_division_reason`；显式传入 `divisions` 时不再被难度门槛否决；`divisions` 参数结构对模型可见（此前是 `z.unknown()`）。
 
-8. **验证**：Windows 本机 Vitest 83 文件 **1,394 passed / 0 failed / 15 skipped**；`tsc --noEmit` 通过。
+8. **打包一致性与验证**：`make-dist.mjs` 强制把当前版本的插件 `tgz` 写入整包的 `payload/profile/dsh-superagent.tgz`（修复 profile 骨架缓存残留旧版 tgz 导致预检版本不一致的问题）。Windows 本机 Vitest 83 文件 **1,394 passed / 0 failed / 15 skipped**；`tsc --noEmit` 通过；`release_preflight.py` 0 issue。
 
 ### 已知边界
 
