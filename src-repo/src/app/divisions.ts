@@ -148,6 +148,8 @@ export interface DivisionSpec {
   brief: string
   dependsOn?: string[] | undefined
   workItems?: WorkItemSpec[] | undefined
+  /** Optional per-division model override (overrides routing slot model and origin model for this division only). */
+  model?: RoleModel | undefined
 }
 
 export interface DispatchRequest {
@@ -937,11 +939,11 @@ export class DivisionCoordinator {
     for (const spec of specs) {
       const prev = prevMap.get(spec.divisionId)
       const slot = reserveSessionSlot(slots, spec.divisionId, routing.maxSessions)
-      const configured = configuredSlotModel(routing, slot)
+      const configured = spec.model ?? configuredSlotModel(routing, slot)
       if (configured && typeof sessions.validateModelInCatalog === 'function') {
         const check = await sessions.validateModelInCatalog(configured)
         if (!check.valid) {
-          throw new Error(`Configured model for division slot ${slot + 1} (${spec.divisionId}) is unavailable: ${check.reason ?? `${configured.provider}/${configured.model}`}. Re-select a valid model in Routing settings.`)
+          throw new Error(`Configured model for division ${spec.divisionId} (${configured.provider}/${configured.model}) is unavailable: ${check.reason ?? 'not in model catalog'}.`)
         }
       }
       if (!configured && !originModel && originResolved.error) {
@@ -952,16 +954,18 @@ export class DivisionCoordinator {
         ? {
             provider: baseModel.provider,
             model: baseModel.model,
-            ...(routing.thinking !== 'auto'
-              ? { reasoningEffort: routing.thinking }
-              : baseModel.reasoningEffort ? { reasoningEffort: baseModel.reasoningEffort } : {}),
+            ...(spec.model?.reasoningEffort
+              ? { reasoningEffort: spec.model.reasoningEffort }
+              : routing.thinking !== 'auto'
+                ? { reasoningEffort: routing.thinking }
+                : baseModel.reasoningEffort ? { reasoningEffort: baseModel.reasoningEffort } : {}),
           }
         : null
       const dependsOn = [...(spec.dependsOn ?? [])]
 
       if (prev) {
         const sameDeps = prev.dependsOn.length === dependsOn.length && prev.dependsOn.every((d, i) => d === dependsOn[i])
-        const sameSpec = prev.title === spec.title && prev.brief === spec.brief && sameDeps
+        const sameSpec = prev.title === spec.title && prev.brief === spec.brief && sameDeps && (!spec.model || (prev.model?.provider === spec.model.provider && prev.model?.model === spec.model.model))
         if (sameSpec) {
           divisions.push({
             ...prev,
@@ -1200,7 +1204,7 @@ export class DivisionCoordinator {
         '- Track multi-step work with orchestrator_division_todo (mark the active step in_progress and mark completed immediately after verification).',
         '- Load matching dsh-superagent-* skills (code-navigation, planning-loop, gui-browser, frontend-design, diagnostics, verify) when applicable.',
         '- Verify both type checking and relevant tests before reporting completion.',
-        '- Report progress, blockers, or final completion with orchestrator_division_report (include a unique event_id).',
+        '- Report progress, blockers, or final completion with orchestrator_division_report (include a unique event_id). If a previous report was rejected (verification failure or plan revision), always use a NEW event_id.',
       ].join('\n')
       if (!await sessions.holds(targetSession, startReqId)) {
         await sessions.prompt(targetSession, startReqId, promptText, 'queue')
@@ -1273,7 +1277,7 @@ export class DivisionCoordinator {
           }
         }
         if (!await sessions.holds(target, item.requestId)) {
-          await sessions.prompt(target, item.requestId, item.text, 'queue')
+          await sessions.prompt(target, item.requestId, item.text, item.passive ? { inject: 'division report update (background, non-waking)' } : 'queue')
         }
         store.atomic(() => {
           const latest = store.get(KV.sessions.divisions(taskId))
@@ -1306,6 +1310,8 @@ export class DivisionCoordinator {
     // Deterministic code-level verification gate on completion (no model judgement):
     // checks declared output files exist & non-empty, runs verification command for real, and on failure reworks up
     // to divisionVerifyMaxRounds (default 2) before marking the division `failed` honestly instead of `completed`.
+    let ranVerificationCommand: string | undefined
+    let ranVerificationArgs: string[] | undefined
     const gateOutcome = await (async (): Promise<
       { kind: 'pass' } | { kind: 'rework'; summary: string } | { kind: 'failed'; summary: string }
     > => {
@@ -1330,6 +1336,8 @@ export class DivisionCoordinator {
         if (extracted.command) { command = extracted.command; args = extracted.args ?? [] }
       }
       if (command && !command.trim().startsWith('echo ')) {
+        ranVerificationCommand = command
+        ranVerificationArgs = args
         const res = await this.runVerification({
           command, args,
           cwd: planBefore.directory || '',
@@ -1369,8 +1377,14 @@ export class DivisionCoordinator {
       }
       return { kind: 'failed', summary: `[代码级验收未通过，已达最大自动返工次数 ${maxRounds}，如实标记为失败]\n${logText}\n\n(原汇报：${input.summary})` }
     })()
-    if (gateOutcome.kind !== 'pass') {
-      input = { ...input, state: gateOutcome.kind === 'rework' ? 'progress' : 'failed', summary: gateOutcome.summary }
+    if (gateOutcome.kind === 'rework') {
+      // Rejected completion reports must NEVER enter `deliveredEventIds` — otherwise a division reusing the same
+      // `event_id` after fixing its work would be swallowed as a duplicate. Return non-terminal status directly so
+      // the division's own tool result already carries the rework instruction without waking origin or mutating status.
+      return { deduplicated: false, status: 'running', unblocked: [] }
+    }
+    if (gateOutcome.kind === 'failed') {
+      input = { ...input, state: 'failed', summary: gateOutcome.summary }
     }
 
     let alreadyRecorded = false
@@ -1391,9 +1405,14 @@ export class DivisionCoordinator {
       // coordinator with a one-line "done" and a second round trip to read what was actually delivered.
       const deliverableFiles = div.acceptanceFiles ?? extractExpectedFiles(div.brief)
       const fileLines = deliverableFiles.length ? `\n\n## Output files\n${deliverableFiles.map(f => `- ${f}`).join('\n')}` : ''
-      const verifyLine = div.lastVerificationLog
-        ? `\n\n## Verification\nLast verification note: ${div.lastVerificationLog.slice(0, 800)}`
-        : (input.state === 'completed' ? `\n\n## Verification\nCode-level verification gate passed (expected files checked${div.verificationCommand ? `, command \`${div.verificationCommand}\`` : ''}).` : '')
+      const ranCmd = ranVerificationCommand ?? div.verificationCommand
+      if (ranVerificationCommand && input.state === 'completed') {
+        div.verificationCommand = ranVerificationCommand
+        div.verificationArgs = ranVerificationArgs
+      }
+      const verifyLine = input.state === 'completed'
+        ? `\n\n## Verification\nCode-level verification gate passed (expected output files non-empty${ranCmd ? `; ran \`${ranCmd}\` (exit 0)` : '; no explicit test command declared'}).`
+        : (div.lastVerificationLog ? `\n\n## Verification\nLast verification note: ${div.lastVerificationLog.slice(0, 800)}` : '')
       const body = (input.state === 'completed'
         ? (input.result !== undefined && input.result !== input.summary ? `${input.summary}\n\n## Result\n${input.result.slice(0, 12000)}` : input.summary)
         : input.summary) + fileLines + verifyLine
@@ -1417,6 +1436,7 @@ export class DivisionCoordinator {
             }
           }
         }
+        if (input.state === 'completed') div.lastVerificationLog = undefined
         div.updatedAt = now()
         plan.updatedAt = div.updatedAt
 
@@ -1440,14 +1460,51 @@ export class DivisionCoordinator {
       const deliveredIds = plan.deliveredNotificationIds ?? []
       const pendingList = plan.pendingDeliveries ?? []
       if (!deliveredIds.includes(notifyId) && !pendingList.some(p => p.id === notifyId)) {
-        const delivery: PendingDivisionDelivery = {
-          id: notifyId,
-          kind: 'origin',
-          targetSessionId: plan.originSessionId,
-          requestId: notifyReqId,
-          text: notifyText,
+        if (nextStatus === 'running') {
+          // Routine progress reports sit in context quietly (passive: inject without waking a turn), so the
+          // coordinator is not woken repeatedly for partial progress.
+          const delivery: PendingDivisionDelivery = {
+            id: notifyId,
+            kind: 'origin',
+            passive: true,
+            targetSessionId: plan.originSessionId,
+            requestId: notifyReqId,
+            text: notifyText,
+          }
+          plan.pendingDeliveries = [...pendingList, delivery]
+        } else {
+          const activeRemaining = plan.divisions.filter(x => x.status === 'running' || x.status === 'waiting_deps' || x.status === 'pending' || x.status === 'queued').length
+          const hasPendingReview = Boolean(plan.review && (plan.review.state === 'pending'))
+          if (activeRemaining === 0 && !hasPendingReview) {
+            // All divisions reached terminal state and no review is running: emit ONE consolidated batch wake-up
+            // instead of waking origin once per finisher (which previously caused premature half-baked summaries).
+            const sections = plan.divisions.map(item => {
+              const body = item.result && item.result !== item.latestProgress ? `${item.latestProgress ?? ''}\n${item.result}` : (item.result ?? item.latestProgress ?? '')
+              const files = item.acceptanceFiles ?? extractExpectedFiles(item.brief)
+              const fl = files.length ? ` [files: ${files.join(', ')}]` : ''
+              return `### ${item.title} (${item.divisionId}) — ${item.status}${fl}\n${(body || '(no summary)').slice(0, 6000)}`
+            })
+            const batchId = `batch:${plan.taskId}:${plan.divisions.map(x => `${x.divisionId}:${x.updatedAt}`).join('|')}`
+            const batchDelivery: PendingDivisionDelivery = {
+              id: batchId,
+              kind: 'origin',
+              targetSessionId: plan.originSessionId,
+              requestId: `div-batch:${plan.taskId}:${plan.updatedAt}:${plan.divisions.length}`,
+              text: `[division_batch_done] All ${plan.divisions.length} division(s) for task ${plan.taskId} (${plan.title}) have reached a terminal state. Synthesize ONE consolidated final answer for the user now using the results below.\n\n` + sections.join('\n\n'),
+            }
+            plan.pendingDeliveries = [...pendingList.filter(p => p.id !== notifyId), batchDelivery]
+          } else {
+            const delivery: PendingDivisionDelivery = {
+              id: notifyId,
+              kind: 'origin',
+              passive: true,
+              targetSessionId: plan.originSessionId,
+              requestId: notifyReqId,
+              text: notifyText,
+            }
+            plan.pendingDeliveries = [...pendingList, delivery]
+          }
         }
-        plan.pendingDeliveries = [...pendingList, delivery]
       }
       store.set(KV.sessions.divisions(input.taskId), plan)
     })
@@ -1814,7 +1871,7 @@ export class DivisionCoordinator {
    * 由协调者或用户向指定分工对话投递补充指令，自动跟随 60% 接班路由并按 requestId 去重。
    * 投递完成后在事务内重新读取最新计划并仅合并本次 requestId 回执，绝不覆盖并发上报的完成状态或模型调用记录（M07-d）。
    */
-  async sendToDivision(input: { taskId: string; divisionId: string; message: string; requestId: string }): Promise<{
+  async sendToDivision(input: { taskId: string; divisionId: string; message: string; requestId: string; model?: RoleModel | undefined }): Promise<{
     sent: boolean; deduplicated: boolean; sessionId: string
   }> {
     const { store, sessions } = this.host
@@ -1827,9 +1884,21 @@ export class DivisionCoordinator {
       return { sent: false, deduplicated: true, sessionId: this.host.relay.route(divSnapshot.sessionId) }
     }
     const target = this.host.relay.route(divSnapshot.sessionId)
+    if (input.model) {
+      if (typeof sessions.validateModelInCatalog === 'function') {
+        const check = await sessions.validateModelInCatalog(input.model)
+        if (!check.valid) throw new Error(`Requested model ${input.model.provider}/${input.model.model} is unavailable: ${check.reason ?? 'not in model catalog'}`)
+      }
+    }
     await sessions.ensureDivision(target, snapshot.directory, divisionTitle(snapshot.title, divSnapshot.title), {
-      taskId: snapshot.taskId, divisionId: divSnapshot.divisionId, model: divSnapshot.model, autoHard: snapshot.complexity.hard, workspaceId: snapshot.workspaceId,
+      taskId: snapshot.taskId, divisionId: divSnapshot.divisionId, model: input.model ?? divSnapshot.model, autoHard: snapshot.complexity.hard, workspaceId: snapshot.workspaceId,
     })
+    if (input.model) {
+      const { resolveRoleModel } = await import('./role-models.ts')
+      const resolved = await resolveRoleModel(this.host.context, input.model, input.model.reasoningEffort ? undefined : true)
+      const agent = this.host.context.agents.get(target as SessionId) as (Agent & { model?: { select?: (s: unknown) => void } }) | undefined
+      agent?.model?.select?.(resolved)
+    }
     await sessions.prompt(target, `div-send:${input.taskId}:${input.divisionId}:${input.requestId}`, input.message, 'queue')
 
     store.atomic(() => {
@@ -1838,6 +1907,9 @@ export class DivisionCoordinator {
       if (!latest || !latestDiv) return
       if (!latestDiv.deliveredEventIds.includes(input.requestId)) {
         latestDiv.deliveredEventIds = [...latestDiv.deliveredEventIds.slice(-199), input.requestId]
+      }
+      if (input.model) {
+        latestDiv.model = { ...input.model }
       }
       latestDiv.updatedAt = now()
       latest.updatedAt = latestDiv.updatedAt

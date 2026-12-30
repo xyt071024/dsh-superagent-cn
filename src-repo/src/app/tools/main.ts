@@ -302,9 +302,9 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
     ...(host.divisions ? [
       tool({
         name: 'orchestrator_dispatch',
-        description: 'Open parallel division sessions for a task with 2-4 independent deliverables; finish single-part work here. '
-          + 'Pass one `divisions` entry per deliverable: `division_id`, `title`, `brief` (what it delivers and which files it owns; no two sessions may edit one file), optional `depends_on`. '
-          + 'They report back here by themselves, so do not poll.',
+        description: 'Open parallel division sessions for independent deliverables; finish single-part work here. '
+          + 'Pass one `divisions` entry per deliverable: `division_id`, `title`, `brief` (what it delivers and which files it owns; no two sessions may edit one file), optional `depends_on`, optional `model` (`{provider, model}`) for a specific division. '
+          + 'Reports arrive in one batch when all divisions finish, so do not poll.',
         schema: z.object({
           task_id: z.string().optional(),
           title: z.string(),
@@ -332,6 +332,7 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
           })
           // `divisionId` is accepted as an alias of `division_id`: a model that copies the field name it sees in a result
           // would otherwise be refused for a spelling the schema itself never showed it.
+          const ModelOverride = z.object({ provider: z.string().min(1), model: z.string().min(1), reasoningEffort: z.string().min(1).optional() })
           const DivisionArg = z.object({
             division_id: z.string().optional(),
             divisionId: z.string().optional(),
@@ -342,12 +343,14 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
             scope: z.string().optional(),
             depends_on: z.array(z.string()).optional(),
             work_items: z.array(WorkItemArg).optional(),
+            model: ModelOverride.optional(),
           }).passthrough().transform(raw => ({
             division_id: raw.division_id ?? raw.divisionId ?? raw.id ?? '',
             title: raw.title ?? (raw.goal ?? raw.brief ?? '').slice(0, 60),
             brief: (raw.brief ?? raw.goal ?? '') + (raw.scope ? `\nScope: ${raw.scope}` : ''),
             depends_on: raw.depends_on,
             work_items: raw.work_items,
+            model: raw.model,
           })).refine(value => value.division_id.length > 0 && value.brief.trim().length > 0, { message: 'division_id and brief (or id and goal) are required', path: ['division_id'] })
           const parsedDivisions = (args.divisions as unknown[] | undefined)?.map(raw => DivisionArg.parse(raw))
           const { plan, reused, extraSessions } = await host.divisions!.dispatch({
@@ -366,6 +369,7 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
               title: d.title,
               brief: d.brief,
               dependsOn: d.depends_on,
+              ...(d.model ? { model: d.model } : {}),
               workItems: d.work_items?.map(i => ({
                 itemId: i.item_id,
                 title: i.title,
@@ -411,16 +415,20 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
       }),
       tool({
         name: 'orchestrator_division_send',
-        description: 'Send to division.',
+        description: 'Send to division. Pass optional `model` (`{provider, model}`) to switch its model.',
         schema: z.object({
           task_id: z.string(),
           division_id: z.string(),
           message: z.string(),
           request_id: z.string(),
-        }),
-        execute: async args => host.divisions!.sendToDivision({
+        }).passthrough(),
+        execute: async args => {
+          const model = (args as { model?: { provider: string; model: string; reasoningEffort?: string } }).model
+          return host.divisions!.sendToDivision({
           taskId: args.task_id, divisionId: args.division_id, message: args.message, requestId: args.request_id,
-        }),
+            ...(model ? { model } : {}),
+          })
+        },
       }),
       tool({
         name: 'orchestrator_division_status',

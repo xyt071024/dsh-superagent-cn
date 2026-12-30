@@ -135,6 +135,8 @@ export interface DivisionRecord {
 export interface PendingDivisionDelivery {
   id: string
   kind: 'origin' | 'division'
+  /** Non-null when this delivery is a background notice that should sit in context without waking the recipient turn. */
+  passive?: boolean | undefined
   divisionId?: string | undefined
   targetSessionId: string
   requestId: string

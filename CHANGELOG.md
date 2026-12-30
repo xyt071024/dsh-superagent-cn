@@ -1,3 +1,24 @@
+# Changelog
+
+## v0.4.7
+
+### 新增
+- **任意普通新对话可直接开分工**：在侧栏点击「+ 新建对话」（默认 `standard` 预设）无需手动切预设，即自动附带 `task_split`/`task_send`/`task_status`/`task_list` 与 `orchestrator_dispatch` 等 3 个分工工具及精简协调提示，同时保留原生文件/命令/检索工具；复杂任务可主动开独立分工会话并发执行。
+- **分工会话支持单独指定模型**：`orchestrator_dispatch` 的每个 `divisions[i]` 支持可选 `model`（`{provider, model, reasoningEffort?}`）覆盖槽位默认模型；`task_send`（`orchestrator_division_send`）也支持传 `model` 先切换该分工会话模型再继续派活，模型合法性实时校验。
+- **面板补齐可视化开关**：「上下文与预算」新增 `archiveMode`（混合/原地压缩/新会话接力）与 `relayMinTurns`（达到多少条消息后才交接新会话）控件；「路由」新增 `globalMaxActive`（全局同时运行分工上限，0 为自动）与 `coordinatorThinking`（协调档位 low/medium/high）控件，修正预算页「不会自动新建会话」「普通聊天不受影响」的旧文案。
+
+### 修复
+1. **普通聊天交接后自动唤醒重跑旧任务**：`moveChatSession` 交接完成后多发的 `'queue'` 激活消息已删除，交接快照以 `{ inject }` 注入上下文不唤醒模型，只有收到新用户消息或转发输入时才继续执行。
+2. **验收返工重报被去重吞掉**：被代码级验收门禁拦截的 `completed` 汇报不再写入 `deliveredEventIds`，返工修复后即使沿用原 `event_id` 重报也能正常通过；实际跑过的测试命令与退出码写入记录并附在结果中，清理过期失败日志。
+3. **分工未全部完成就提前叫醒协调窗口汇总**：常规 `progress` 进度汇报与尚有其他分工在途时的完成汇报改为 `passive`（只注入上下文不唤醒轮次）；等本计划所有分工均到达终态且无在跑复查时，合并为**一条 `[division_batch_done]` 汇总消息**（附所有分工成果与文件清单）一次性唤醒协调窗口总结。
+4. **协调聊天未吃到协调思考档位**：`routing.coordinatorThinking`（默认 `medium`）现在同时应用于工作区里手动或自动创建的协调聊天会话（无显式思考档位时生效），不再只作用于隐藏后台主会话。
+
+### 已知限制
+- 内置纯协议 QQ 桥（Yogurt）仍受腾讯 Sign API 签名服务白名单风控约束，需在面板填写签名服务地址与 Token 才能获取登录二维码；未提供签名服务时请用「自动查找本机网关」连已有 OneBot 网关。
+- 微信 / 企业微信仍需自备兼容 OneBot 网关；macOS / Linux 整包已完成跨平台依赖装配与 `release_preflight.py` 预检，未在实体 Mac / Linux 上实测。
+
+---
+
 # 更新日志
 
 本文件记录本项目所有值得记录的变化。

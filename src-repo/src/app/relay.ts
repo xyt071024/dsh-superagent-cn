@@ -522,7 +522,9 @@ export class SessionRelay {
         })
         this.recordRoutes(previous, fromSession, target)
         this.host.report(`chat ${fromSession} handed over to ${target} at ${Math.round(percent * 100)}% of context window`)
-        await this.activateChatRelay(target, requestId)
+        // Do NOT send an extra 'queue' prompt here: waking a freshly handed-over chat on its own would start a new turn
+        // that re-executes or narrates old work when the user only asked for context compaction. The structured snapshot
+        // is already in context (injected); the next real user message (or forwarded input) drives the next turn naturally.
         this.forward(fromSession, target)
         return { moved: target }
       } catch (error) {

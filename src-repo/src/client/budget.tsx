@@ -16,12 +16,15 @@ export function BudgetSettings() {
   const budget = blocks.budget.value
   const saved = {
     ...budget,
+    archiveMode: budget.archiveMode ?? 'hybrid',
+    relayMinTurns: String(budget.relayMinTurns ?? 20),
     archivePercent: String(budget.archivePercent),
     longTaskMinutes: String(budget.longTaskMinutes),
     dailyTokens: String(budget.dailyTokens),
   }
   const draft = useBlockDraft('budget', saved, blocks.budget.revision,
-    value => ({ ...value, archivePercent: numberOf(value.archivePercent), longTaskMinutes: numberOf(value.longTaskMinutes),
+    value => ({ ...value, archiveMode: value.archiveMode ?? 'hybrid', relayMinTurns: numberOf(value.relayMinTurns),
+      archivePercent: numberOf(value.archivePercent), longTaskMinutes: numberOf(value.longTaskMinutes),
       dailyTokens: numberOf(value.dailyTokens) }))
   const value = draft.value
   const edit = (next: Partial<typeof value>) => draft.edit({ ...value, ...next })
@@ -44,6 +47,17 @@ export function BudgetSettings() {
             note={t('budgetArchivePercentNote', { percent: value.archivePercent })}>
             <Input type="number" min={LIMITS.archivePercent.min} max={LIMITS.archivePercent.max} required
               value={value.archivePercent} onChange={event => edit({ archivePercent: event.target.value })} />
+          </Field>}
+          {value.archiveEnabled && <Section title={t('budgetArchiveMode')} hint={t('budgetArchiveModeHint')}>
+            <div className="dt-filters">
+              <Pill active={(value.archiveMode ?? 'hybrid') === 'hybrid'} onClick={() => edit({ archiveMode: 'hybrid' })}>{t('budgetArchiveModeHybrid')}</Pill>
+              <Pill active={value.archiveMode === 'compact'} onClick={() => edit({ archiveMode: 'compact' })}>{t('budgetArchiveModeCompact')}</Pill>
+              <Pill active={value.archiveMode === 'always'} onClick={() => edit({ archiveMode: 'always' })}>{t('budgetArchiveModeAlways')}</Pill>
+            </div>
+          </Section>}
+          {value.archiveEnabled && (value.archiveMode ?? 'hybrid') !== 'compact' && <Field label={t('budgetRelayMinTurns')} hint={t('budgetRelayMinTurnsHint')}>
+            <Input type="number" min={1} max={200} required
+              value={value.relayMinTurns} onChange={event => edit({ relayMinTurns: event.target.value })} />
           </Field>}
           <Hint>{t('budgetArchiveApplies')}</Hint>
         </div>

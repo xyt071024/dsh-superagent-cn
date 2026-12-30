@@ -99,6 +99,8 @@ export function RoutingSettings() {
     sessionModels: [] as (RoleModel | null)[],
     sessionModelOverrides: savedOverrides,
     maxSessions: String(routing.maxSessions),
+    globalMaxActive: String(routing.globalMaxActive ?? 0),
+    coordinatorThinking: routing.coordinatorThinking ?? 'medium',
     difficultyThreshold: String(routing.difficultyThreshold),
   }
   const draft = useBlockDraft('routing', saved, blocks.routing.revision,
@@ -107,6 +109,8 @@ export function RoutingSettings() {
       sessionModels: [],
       sessionModelOverrides: collectOverrides(value.sessionModels, value.sessionModelOverrides),
       maxSessions: numberOf(value.maxSessions),
+      ...(Number(value.globalMaxActive) > 0 ? { globalMaxActive: numberOf(value.globalMaxActive) } : { globalMaxActive: undefined }),
+      coordinatorThinking: value.coordinatorThinking ?? 'medium',
       difficultyThreshold: numberOf(value.difficultyThreshold),
     }))
   const value = draft.value
@@ -172,6 +176,17 @@ export function RoutingSettings() {
             <div className="dt-filters">
               <Pill active={!multi} onClick={() => edit({ multiSession: 'single' })}>{t('routingSingle')}</Pill>
               <Pill active={multi} onClick={() => edit({ multiSession: 'auto' })}>{t('routingAuto')}</Pill>
+            </div>
+          </Section>
+          <Field label={t('routingGlobalMaxActive')} hint={t('routingGlobalMaxActiveHint')}>
+            <Input type="number" min={0} max={64} required
+              value={value.globalMaxActive} onChange={event => edit({ globalMaxActive: event.target.value })} />
+          </Field>
+          <Section title={t('routingCoordinatorThinking')} hint={t('routingCoordinatorThinkingHint')}>
+            <div className="dt-filters">
+              <Pill active={value.coordinatorThinking === 'low'} onClick={() => edit({ coordinatorThinking: 'low' })}>low</Pill>
+              <Pill active={value.coordinatorThinking === 'medium'} onClick={() => edit({ coordinatorThinking: 'medium' })}>medium</Pill>
+              <Pill active={value.coordinatorThinking === 'high'} onClick={() => edit({ coordinatorThinking: 'high' })}>high</Pill>
             </div>
           </Section>
           {multi && <>

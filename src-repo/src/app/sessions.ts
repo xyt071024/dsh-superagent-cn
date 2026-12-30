@@ -790,6 +790,49 @@ export class Sessions {
       ? { state: 'error', detail: retries.slice(0, 5).map(item => `${item.sessionId}: ${item.provider} is over its model budget; retried ${item.attempts} times, waiting since ${item.since}; the model and retry policy are unchanged`).join('; ') + (retries.length > 5 ? `; ${retries.length - 5} more Sessions` : ''), at: retries.at(-1)!.lastAt }
       : { state: 'ready', detail: 'No managed Session is waiting on a model budget retry' })
   }
+  /**
+   * Attach lightweight division-opening capability to an ordinary top-level chat (`standard` preset, etc.) without
+   * stripping any of its native tools or replacing its system prompt. Gives `orchestrator_dispatch`/`division_send`/
+   * `division_status` + `task_split`/`task_send`/`task_status`/`task_list` short aliases, plus a compact guidance section.
+   */
+  private attachPlainChatDivisionSupport(agent: Agent, binding: SessionBinding): void {
+    const host = this.host
+    binding.disposers.push(agent.ctx.systemPrompt.section({
+      name: 'dsh-superagent-plain-chat-coordination',
+      order: 10001,
+      interpolate: false,
+      text: () => {
+        const routing = host.store.settings().routing
+        return [
+          '## Parallel Division Sessions Available',
+          `When the user gives a complex task with multiple independent deliverables (or asks you to open new chats / 分工 / 多会话), call \`task_split\` (or \`orchestrator_dispatch\`) to open separate division conversations in this same workspace sidebar (max ${routing.maxSessions} per task).`,
+          '- Keep simple questions in this chat. When splitting, give each division its own files (`division_id`, `title`, `brief`), and pass optional `model` only if the user asked for a specific model on that division.',
+          '- Reports come back as `[division_report]`. Wait until divisions reach terminal states before summarizing the whole job to the user; do not claim work is done while divisions are still running.',
+        ].join('\n')
+      },
+    }))
+    const mainTools = host.tools(agent, undefined)
+    const shortNames: Record<string, string> = {
+      orchestrator_dispatch: 'task_split',
+      orchestrator_division_send: 'task_send',
+      orchestrator_division_status: 'task_status',
+    }
+    for (const tool of mainTools.filter(item => CHAT_COORDINATOR_TOOLS.has(item.name))) {
+      const reg = this.registerTool(agent, binding)
+      reg(tool.name, tool.description, tool.schema, tool.execute)
+      const aliasName = shortNames[tool.name]
+      if (aliasName) reg(aliasName, `Short alias of ${tool.name}.`, tool.schema, tool.execute)
+    }
+    const statusTool = mainTools.find(item => item.name === 'orchestrator_division_status')
+    if (statusTool) {
+      const reg = this.registerTool(agent, binding)
+      const schema = z.object({ task_id: z.string().optional() })
+      reg('task_list', 'List all division plans and their member sessions with live statuses.', schema, async args => {
+        return (await statusTool.execute(schema.parse(args), new AbortController().signal)) as Record<string, unknown>
+      })
+    }
+  }
+
   private ticketOf(agent: Agent): Ticket | undefined {
     const ticketId = ticketOfSession(this.host.store, agent.id)
     return ticketId === undefined ? undefined : this.host.store.tickets.get(ticketId)
@@ -804,10 +847,14 @@ export class Sessions {
     const ticket = master ? undefined : this.ticketOf(agent)
     const division = master || ticket ? undefined : this.host.store.get(KV.sessions.divisionOwner(agent.id))
     if (!master && !ticket && !division) {
-      // Ordinary user chat: register a minimal binding so ContextArchiver can measure its context pressure and run
-      // configured auto-compaction / handover. Its tools, prompt and model stay exactly as DSH gave them.
+      // Ordinary user chat (any preset, e.g. default `standard` when clicking "+ new chat"): keep all of its native
+      // file/shell/search tools, add the 3 division tools (plus task_* short aliases) and a short coordination hint so
+      // opening a brand-new chat on top CAN proactively spawn parallel division conversations. ContextArchiver also
+      // tracks it via plainChat so context pressure still auto-compacts or hands over. Never mutate its model.
       if (!this.isSubagentAgent(agent) && agent.session.header.agentPreset !== undefined) {
-        this.bindings.set(agent, { disposers: [], plainChat: true })
+        const plainBinding: SessionBinding = { disposers: [], plainChat: true }
+        this.bindings.set(agent, plainBinding)
+        this.attachPlainChatDivisionSupport(agent, plainBinding)
       }
       await this.limitSubagent(agent)
       return
@@ -839,11 +886,12 @@ export class Sessions {
           const routing = host.store.settings().routing
           return [
             '## Super Agent · Interactive Workspace Coordination Mode',
-            `You are running in interactive "Super Agent · Auto-Division Coordination" mode (max extra division sessions: ${routing.maxSessions}, difficulty threshold: ${routing.difficultyThreshold}%).`,
+            `You are running in interactive "Super Agent · Auto-Division Coordination" mode (max extra division sessions: ${routing.maxSessions}, difficulty threshold: ${routing.difficultyThreshold}%). You can also pass short aliases \`task_split\`, \`task_send\`, \`task_status\`, \`task_list\`.`,
             '- For simple single-step requests, answer or finish directly in this conversation without opening extra sessions.',
-            '- For complex tasks with multiple separable deliverables (e.g., auditing multiple docs/modules in parallel, or splitting API/UI/test/review), proactively call `orchestrator_dispatch` without waiting for the user to ask to open sessions.',
-            '- Clearly explain to the user which divisions run in parallel, which wait on dependencies, and synthesize final verified findings back into this chat.',
-            '- Every division session is created in the same workspace sidebar as this chat and inherits this chat window\'s active model unless a slot override is explicitly configured.',
+            '- For complex tasks with multiple separable deliverables (e.g., splitting API/UI/test/docs), proactively call `orchestrator_dispatch` (or `task_split`) to open parallel division conversations in the same workspace sidebar. Give each division a disjoint file scope so they never overwrite each other.',
+            '- Only pass `model` on a division or `orchestrator_division_send` when the user asks for a specific model on that division; otherwise divisions inherit this chat\'s active model.',
+            '- Reports arrive via `[division_report]` messages. While any division is still non-terminal, do not prematurely declare the whole task finished; when all divisions reach a terminal state (or when asked), synthesize one consolidated answer with verified file/test evidence.',
+            '- A report rejected by the code-level verification gate with `[自动验收未通过]` is NOT recorded as complete: fix and re-report with a fresh `event_id`.',
           ].join('\n')
         },
       }))
@@ -895,6 +943,21 @@ export class Sessions {
         register('task_list', 'List all division plans and their member sessions with live statuses.', schema, async args => {
           return (await statusTool.execute(schema.parse(args), new AbortController().signal)) as Record<string, unknown>
         })
+      }
+    }
+    if (isChatCoord) {
+      // Apply routing.coordinatorThinking (default medium) to interactive coordination chats when the session has no
+      // explicit model/reasoningEffort choice of its own yet. Never changes the model id itself.
+      const hasOwnEffort = agent.session.snapshotEvents().some(event => event.type === 'model/selection' && Boolean(event.data.reasoningEffort))
+        || Boolean((agent.session.requestHeader?.() as { config?: { reasoningEffort?: string } } | undefined)?.config?.reasoningEffort)
+      const curModel = this.sessionModel(agent.id)
+      if (curModel && !hasOwnEffort) {
+        const targetEffort = host.store.settings().routing.coordinatorThinking ?? 'medium'
+        try {
+          const sel = (agent as unknown as { model?: { select?: (s: unknown) => void } }).model?.select
+          const resolved = await import('./role-models.ts').then(m => m.resolveRoleModel(this.ctx, { ...curModel, reasoningEffort: targetEffort }))
+          if (sel) (agent as unknown as { model: { select: (s: unknown) => void } }).model.select(resolved)
+        } catch { /* keep session's default model settings if effort is unsupported */ }
       }
     }
     if (isCoreMaster) {
