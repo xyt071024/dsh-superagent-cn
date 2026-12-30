@@ -30,7 +30,7 @@ export function checkExpectedFiles(directory: string, files: readonly string[]):
 
 /**
  * Extract obvious expected deliverable file paths from a brief (e.g. `写入 reports/a.md`, `create src/foo.ts`).
- * Conservative: only tokens that look like real file paths with a code/doc extension, never prose words.
+ * Skips files mentioned only to say "do not modify / leave unchanged" so explanations about existing files don't fail.
  */
 export function extractExpectedFiles(brief: string): string[] {
   const out = new Set<string>()
@@ -38,18 +38,39 @@ export function extractExpectedFiles(brief: string): string[] {
   for (const match of brief.matchAll(rx)) {
     const token = match[0]
     if (token.length < 5 || token.includes('node_modules') || token.startsWith('http')) continue
-    // Skip generic examples that are clearly illustrative package/script names unless phrased as deliverables.
-    if (/^(package\.json|tsconfig\.json|README\.md)$/i.test(token) && !new RegExp(`(写入|生成|创建|产出|保存到|create|write|produce|generate|save)[^\n]{0,40}${token.replace('.', '\.')}`, 'i').test(brief)) continue
+    const esc = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    // Strip negated phrases before checking for positive write cues so "不要修改 test.js" isn't read as "修改 test.js".
+    const withoutNeg = brief.replace(/(不要[^，。,\.\n]{0,15}|不动|只读|禁止修改|别改[^，。,\.\n]{0,10}|do not [^,.\n]{0,30}|don't [^,.\n]{0,30})/gi, ' ')
+    const negNear = !new RegExp(`(?:写入|生成|创建|产出|写到|新建|create|write|produce)[^\\n]{0,20}${esc}`, 'i').test(withoutNeg)
+      && new RegExp(`(不要|不动|只读|禁止|别改|do not|don't|unchanged)[^\\n]{0,40}${esc}`, 'i').test(brief)
+    const posNear = new RegExp(`(写入|生成|创建|产出|输出到|保存到|写到|新建|修复|修改|更新|write|create|produce|generate|save|output|fix|edit|update)[^\\n]{0,30}${esc}`, 'i').test(withoutNeg)
+      || new RegExp(`${esc}[^\\n]{0,20}(?:写入|生成|创建|保存)`, 'i').test(withoutNeg)
+    if (negNear && !posNear) continue
+    if (/^(package\.json|tsconfig\.json|README\.md)$/i.test(token) && !posNear) continue
     out.add(token)
   }
   return [...out].slice(0, 20)
 }
 
-/** Extract an explicit verification command if the brief names one (e.g. `验证命令: pnpm test` or `run \`npm test\``). */
+/** Split a simple command line into executable + args, honoring double/single quotes. */
+export function splitCommandLine(line: string): string[] {
+  const parts: string[] = []
+  const re = /"([^"]*)"|'([^']*)'|([^\s"']+)/g
+  for (const m of line.trim().matchAll(re)) parts.push(m[1] ?? m[2] ?? m[3] ?? '')
+  return parts.filter(Boolean)
+}
+
+/** Extract an explicit verification command if the brief names one (e.g. `验证命令: pnpm test`, `run npm test`, `运行 pnpm test`). */
 export function extractVerificationCommand(brief: string): { command?: string; args?: string[] } {
   const m = /(?:验证命令|测试命令|验收命令|verification[_ ]command)\s*[:：=]\s*`?([^`\n]+)`?/i.exec(brief)
-    || /(?:run|执行)\s+`((?:npm|pnpm|yarn|npx|pytest|python|node|go|cargo|tsc)[^`\n]*)`/i.exec(brief)
+    || /(?:run|execute|执行|运行)\s+`((?:npm|pnpm|yarn|npx|pytest|python|node|go|cargo|tsc|vitest|bun)[^`\n]*)`/i.exec(brief)
+    || /(?:run|execute|执行|运行)\s+((?:npm|pnpm|yarn|npx|pytest|python|node|go|cargo|tsc|vitest|bun)\s+[A-Za-z0-9_:./\\-]+(?:\s+--?[A-Za-z0-9_:=.-]+)*)/i.exec(brief)
   if (!m || !m[1]) return {}
-  const parts = m[1].trim().split(/\s+/)
+  // "Run pnpm test to verify" / "npm test to verify": drop trailing purpose clause after " to " / " 看看" / " 并"
+  const cut = m[1].trim().replace(/\s+(?:to\s+(?:verify|check|test|make sure)|看看|并验证|再验证).*/i, '')
+  // Strip surrounding quotes/backticks that belong to quoting rather than an argument
+  const raw = cut.replace(/^`+|`+$/g, '')
+  const parts = splitCommandLine(raw)
+  if (!parts[0]) return {}
   return { command: parts[0], args: parts.slice(1) }
 }

@@ -5,7 +5,7 @@
  * 并支持依赖自动唤醒、事件 ID 去重回报、持久待投递队列、并发原子合并、退回多轮复查、请求边界模型记录及 60% 接班路由。
  */
 import { execFile } from 'node:child_process'
-import { checkExpectedFiles, extractExpectedFiles, extractVerificationCommand } from './verification.ts'
+import { checkExpectedFiles, extractExpectedFiles, extractVerificationCommand, splitCommandLine } from './verification.ts'
 import { promisify } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -1312,6 +1312,7 @@ export class DivisionCoordinator {
     // to divisionVerifyMaxRounds (default 2) before marking the division `failed` honestly instead of `completed`.
     let ranVerificationCommand: string | undefined
     let ranVerificationArgs: string[] | undefined
+    let ranVerificationDisplay: string | undefined
     const gateOutcome = await (async (): Promise<
       { kind: 'pass' } | { kind: 'rework'; summary: string } | { kind: 'failed'; summary: string }
     > => {
@@ -1329,15 +1330,33 @@ export class DivisionCoordinator {
         if (!fCheck.ok) failures.push(`Expected output file(s) missing or empty: ${fCheck.missing.join(', ')}`)
       }
 
-      let command = input.verificationCommand ?? divBefore.verificationCommand
-      let args = input.verificationArgs ?? divBefore.verificationArgs ?? []
-      if (!command || command.trim().startsWith('echo ')) {
-        const extracted = extractVerificationCommand(divBefore.brief)
-        if (extracted.command) { command = extracted.command; args = extracted.args ?? [] }
-      }
-      if (command && !command.trim().startsWith('echo ')) {
+      // A verification command explicitly declared in the brief (or stored on the division plan before launch) wins over
+      // whatever the reporting model passes, so a division cannot swap in a trivial `exit(0)` command to skip the real test.
+      const briefCmd = extractVerificationCommand(divBefore.brief)
+      const plannedRaw = divBefore.verificationCommand?.trim() ?? ''
+      const plannedCmd = plannedRaw && !plannedRaw.startsWith('echo ')
+        ? (plannedRaw.includes(' ') ? splitCommandLine(plannedRaw) : undefined)
+        : undefined
+      const plannedExec = plannedCmd ? plannedCmd[0] : (plannedRaw && !plannedRaw.startsWith('echo ') ? plannedRaw : undefined)
+      const plannedArgs = plannedCmd ? plannedCmd.slice(1) : (divBefore.verificationArgs ?? [])
+      const inputRaw = input.verificationCommand?.trim() ?? ''
+      const inputCmd = inputRaw && !inputRaw.startsWith('echo ')
+        ? (inputRaw.includes(' ') ? splitCommandLine(inputRaw) : undefined)
+        : undefined
+      let command = briefCmd.command ?? plannedExec ?? inputCmd?.[0] ?? (inputRaw && !inputRaw.startsWith('echo ') ? inputRaw : undefined)
+      let args = briefCmd.command
+        ? (briefCmd.args ?? [])
+        : plannedExec
+          ? plannedArgs
+          : (inputCmd ? inputCmd.slice(1) : (input.verificationArgs ?? []))
+      if (command && command.trim().startsWith('echo ')) command = undefined
+      let commandDisplay = divBefore.verificationCommand
+      if (command) {
         ranVerificationCommand = command
         ranVerificationArgs = args
+        ranVerificationDisplay = !briefCmd.command && plannedExec === command && !inputCmd
+          ? (divBefore.verificationCommand ?? `${command} ${args.join(' ')}`.trim())
+          : `${command} ${args.join(' ')}`.trim()
         const res = await this.runVerification({
           command, args,
           cwd: planBefore.directory || '',
@@ -1405,9 +1424,9 @@ export class DivisionCoordinator {
       // coordinator with a one-line "done" and a second round trip to read what was actually delivered.
       const deliverableFiles = div.acceptanceFiles ?? extractExpectedFiles(div.brief)
       const fileLines = deliverableFiles.length ? `\n\n## Output files\n${deliverableFiles.map(f => `- ${f}`).join('\n')}` : ''
-      const ranCmd = ranVerificationCommand ?? div.verificationCommand
+      const ranCmd = ranVerificationCommand ? `${ranVerificationCommand} ${(ranVerificationArgs ?? []).join(' ')}`.trim() : div.verificationCommand
       if (ranVerificationCommand && input.state === 'completed') {
-        div.verificationCommand = ranVerificationCommand
+        div.verificationCommand = ranVerificationDisplay ?? div.verificationCommand ?? ranVerificationCommand
         div.verificationArgs = ranVerificationArgs
       }
       const verifyLine = input.state === 'completed'

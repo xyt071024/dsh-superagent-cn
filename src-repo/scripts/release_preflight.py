@@ -16,7 +16,11 @@ TOKENS = {
     'GitHub token': re.compile(rb'\b(?:gh[opusr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b'),
     'API key': re.compile(rb'\bsk-[A-Za-z0-9_-]{32,}\b'),
     'credential in URL': re.compile(rb'https?://[^\s/:@]+:[^\s/@]{8,}@'),
+    'developer machine path': re.compile(rb'C:[\\/]Users[\\/](?!me[\\/]|user[\\/]|admin[\\/]|administrator[\\/]|test[\\/]|example[\\/]|username[\\/]|yourname[\\/]|public[\\/]|default[\\/]|defaultuser[\\/])[A-Za-z0-9_.-]{3,}[\\/]', re.I),
+    'personal secret-store path': re.compile(rb'\.secrets[\\/]gh_', re.I),
 }
+# Path fragments checked only outside third-party runtime/node_modules (Windows deps sometimes reference build dirs).
+PATH_ONLY_PREFIXES = ('developer machine path', 'personal secret-store path', 'developer QQ id')
 
 # Verified false positives in upstream @deepseek-ai/dsh vendor runtime (see docs/release-preflight-allowlist.md).
 # Keyed by exact inner archive path (with trailing kind), never wildcarding runtime/node_modules as a whole.
@@ -68,6 +72,8 @@ def inspect_stream(stream, label, issues):
         data = tail + chunk
         for kind, pattern in TOKENS.items():
             if kind not in found and pattern.search(data):
+                if kind in PATH_ONLY_PREFIXES and '!runtime/node_modules/' in label.replace('\\', '/'):
+                    continue
                 if not is_allowlisted(label, kind):
                     issues.append(f'{label}: possible {kind} (value redacted)')
                 found.add(kind)
@@ -80,6 +86,10 @@ def check_name(name, label, issues):
     parts = PurePosixPath(name.replace('\\', '/')).parts
     if '.git' in parts or (parts and parts[-1] in ('.env', '.npmrc', '.netrc', 'id_rsa', 'id_ed25519')):
         issues.append(f'{label}: sensitive file: {name}')
+    norm = name.replace('\\', '/').lstrip('./')
+    is_vendor = '!' in label and label.split('!', 1)[1].lstrip('./').replace('\\', '/').startswith('runtime/node_modules/')
+    if not is_vendor and ('__pycache__' in parts or name.endswith('.pyc') or '.bak' in parts[-1]):
+        issues.append(f'{label}: backup or cache file not permitted: {name}')
 
 
 def inspect_tar(stream, label, version, issues):

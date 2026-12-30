@@ -433,6 +433,7 @@ The GitHub, Feishu, OneBot, mail and official QQ bot Sources have separate plugi
 | `tests/runtime-v045.spec.ts` | v0.4.5 decoupling: GitHub-unconfigured QQ trigger to local worker to Outbox reply, explicit fast-path intent gating, offline OneBot save-after-reachability, and token-only GitHub REST |
 | `tests/runtime-v046.spec.ts` | Structured handover snapshots, hybrid archiving, global division concurrency limit, upstream failure non-deadlock, code-level completion gate, permission inheritance and effort tiers |
 | `tests/runtime-v047.spec.ts` | v0.4.7 回归测试：普通新对话默认具备分工派工工具、聊天交接注入快照不自动唤醒重跑、验收返工不吞 event_id、全组终态一次汇总批报、单分工模型覆盖切换。 |
+| `tests/runtime-v048.spec.ts` | v0.4.8 回归测试：`stateDir`/`multiSession`/`isolateEnvironment` 开箱默认值、渠道禁用跳过预检与默认关闭微信/企微迁移、轮询退避、验收命令防覆盖与否定文件提及过滤 |
 | `tests/core-engine.spec.ts` | Domain rules on in-memory repositories: receiving, Eval, fan-out, resume and stop, interrupted Assignments, the pause, Policy changes, reports and outcomes, attaching, replies, failed deliveries and dismissed problems |
 | `tests/stage.spec.ts` | The Ticket stages, row by row |
 | `tests/policy.spec.ts` | Source scope, the gate, the admission table, Mandate revalidation, the Policy version, settings migrations and assessment outcomes |

@@ -88,6 +88,7 @@ export class Store implements Repositories {
           this.addColumns()
           if (migrating) migrateTo11(this)
           if (version !== SCHEMA_VERSION) this.set(KV.store.schema, SCHEMA_VERSION)
+          this.disableDefaultOffOneBotSources()
         })
       } catch (error) {
         if (!migrating) throw error
@@ -100,6 +101,37 @@ export class Store implements Repositories {
     }
   }
   /** Reconciles generated working-set columns and indexes when opening databases created by earlier versions. */
+  /**
+   * One-time v0.4.8 cleanup: earlier releases defaulted WeChat and WeCom to enabled on `127.0.0.1:3000` (the QQ bridge),
+   * which made them poll forever and report `OneBot request failed` on machines that only use QQ. Only instances whose
+   * settings still match the untouched factory defaults are turned off; custom endpoints or tokens are left alone.
+   */
+  private disableDefaultOffOneBotSources(): void {
+    const marker = 'migration:wechat-wecom-factory-off-v048'
+    if (this.get(marker)) return
+    const revision = this.get(KV.settings.revision)
+    if (typeof revision === 'number' && revision > 0) {
+      const latest = this.get(KV.settings.version(revision))
+      if (latest?.settings && typeof latest.settings === 'object') {
+        const raw = latest.settings as { sources?: Record<string, { enabled?: boolean; config?: Record<string, unknown> }> }
+        let changed = false
+        const nextSources = { ...(raw.sources ?? {}) }
+        for (const id of ['wechat', 'wecom']) {
+          const item = nextSources[id]
+          if (!item || item.enabled !== true) continue
+          const cfg = item.config ?? {}
+          const endpoint = typeof cfg.endpoint === 'string' ? cfg.endpoint.trim().replace(/\/+$/, '') : ''
+          const token = typeof cfg.token === 'string' ? cfg.token : ''
+          if ((endpoint === '' || endpoint === 'http://127.0.0.1:3000' || endpoint === 'http://localhost:3000') && token === '') {
+            nextSources[id] = { ...item, enabled: false }
+            changed = true
+          }
+        }
+        if (changed) this.set(KV.settings.version(revision), { ...latest, settings: SettingsSchema.parse({ ...raw, sources: nextSources }) })
+      }
+    }
+    this.set(marker, true)
+  }
   private addColumns(): void {
     const columns = (table: string) => new Set(this.db.prepare('SELECT name FROM pragma_table_xinfo(?)').all(table).map(row => String(row.name)))
     for (const [table, definitions] of Object.entries(SETS)) {

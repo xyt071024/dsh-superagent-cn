@@ -86,15 +86,15 @@ describe('qq plain text', () => {
 
 describe('qq mentions', () => {
   it('recognises an @ of the agent own account', () => {
-    expect(mentions({ message: [{ type: 'at', data: { qq: '3884029032' } }] }, '3884029032')).toBe(true)
+    expect(mentions({ message: [{ type: 'at', data: { qq: '10001' } }] }, '10001')).toBe(true)
   })
 
   it('does not treat @everyone as naming the agent', () => {
-    expect(mentions({ message: [{ type: 'at', data: { qq: 'all' } }] }, '3884029032')).toBe(false)
+    expect(mentions({ message: [{ type: 'at', data: { qq: 'all' } }] }, '10001')).toBe(false)
   })
 
   it('does not guess when the own account is unknown', () => {
-    expect(mentions({ message: [{ type: 'at', data: { qq: '3884029032' } }] }, '')).toBe(false)
+    expect(mentions({ message: [{ type: 'at', data: { qq: '10001' } }] }, '')).toBe(false)
   })
 })
 

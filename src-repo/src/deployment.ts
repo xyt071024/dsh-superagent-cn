@@ -2,7 +2,7 @@
 import { LIMITS } from './limits.ts'
 import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { delimiter, extname, isAbsolute, join } from 'node:path'
+import { delimiter, extname, isAbsolute, join, resolve } from 'node:path'
 import type { Volatile } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import { z } from 'zod'
@@ -24,15 +24,31 @@ const reason = (error: unknown): string => error instanceof Error ? error.messag
 const absolute = (description: string) => s.string()
   .pattern(/^(\/|[A-Za-z]:[\\/]|\\\\)/).description(`${description} Absolute path.`)
 /** Plugin configuration of the dsh-superagent entry. Volatile fields apply without a restart because dsh-superagent reads them on each use; changing `stateDir` remounts the plugin. */
+export function defaultStateDir(): string {
+  const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')
+  let profile = process.env.DSH_PROFILE?.trim() || ''
+  if (!profile) {
+    const argv = process.argv
+    for (let i = 0; i < argv.length; i++) {
+      const arg = argv[i] ?? ''
+      if (arg === '--profile' && argv[i + 1]) { profile = argv[i + 1]!; break }
+      if (arg.startsWith('--profile=')) { profile = arg.slice('--profile='.length); break }
+    }
+  }
+  if (!profile) profile = 'web'
+  const safeProfile = profile.replace(/[^A-Za-z0-9_.-]/g, '_') || 'web'
+  return resolve(home, 'state', `superagent-${safeProfile}`)
+}
 export const Config = s.object({
-  stateDir: absolute('Directory for the database, locks, worker shims, the agent\'s git configuration and, by default, the ticket directories.').required(),
+  stateDir: absolute('Directory for the database, locks, worker shims, the agent\'s git configuration and, by default, the ticket directories.')
+    .default(defaultStateDir()),
   promptMaxChars: s.number().min(LIMITS.promptMaxChars.min).max(LIMITS.promptMaxChars.max).step(1).default(100000)
     .description('Largest saved prompt configuration, in characters.').volatile(),
   admissionContextMaxPages: s.number().min(LIMITS.admissionContextMaxPages.min).max(LIMITS.admissionContextMaxPages.max).step(1).default(10)
     .description('Pages of thread context one assessment may read.').volatile(),
   admissionContextTimeoutMs: s.number().min(LIMITS.admissionContextTimeoutMs.min).max(LIMITS.admissionContextTimeoutMs.max).step(1)
     .default(15000).description('Time limit of one context read during an assessment, in milliseconds.').volatile(),
-  isolateEnvironment: s.boolean().default(false).volatile()
+  isolateEnvironment: s.boolean().default(true).volatile()
     .description('Give worker processes their own PATH and git configuration instead of changing the ones this process runs with.'),
 })
 export type DeploymentConfig = ReturnType<typeof Config>

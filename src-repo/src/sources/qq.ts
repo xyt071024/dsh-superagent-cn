@@ -313,6 +313,12 @@ export function pollFailure(failures: number, threshold: number, error: unknown)
   return failures >= threshold ? health('error', 'pollFailures', { count: String(failures), error: 'OneBot request failed; check bridge connection and credentials' }) : undefined
 }
 
+/** Pure exponential backoff (capped at 60s) for consecutive OneBot poll failures, used by tests and diagnostics. */
+export function pollBackoffMs(failures: number, pollSeconds: number): number {
+  if (failures <= 0) return pollSeconds * 1000
+  return Math.min(60_000, pollSeconds * 1000 * Math.pow(2, Math.min(failures - 1, 10)))
+}
+
 /**
  * Polls every configured instance of this kind, one loop per instance.
  *
@@ -427,6 +433,7 @@ export function assessOneBotInbound(
 /** Polls one instance until its controller aborts. */
 export async function poll(ctx: SourceContext, source: string, instanceId: string, signal: AbortSignal): Promise<void> {
   let failures = 0
+  let failureIdentity = ''
   let self = ''
   let socket: WebSocket | undefined
   let socketKey = ''
@@ -572,6 +579,7 @@ export async function poll(ctx: SourceContext, source: string, instanceId: strin
         received += 1
       }
       failures = 0
+      failureIdentity = ''
       ctx.report(instanceId, overflow
         ? { state: 'error', detail: 'OneBot event intake was interrupted; messages may have been missed' }
         : drainFailed
@@ -580,9 +588,14 @@ export async function poll(ctx: SourceContext, source: string, instanceId: strin
         ? { state: 'starting', detail: 'OneBot group polling is running; event connection is not ready' }
         : { state: 'ready', detail: `${received} group message(s) checked; next poll ≥ ${config.pollSeconds}s`, at: new Date().toISOString() })
     } catch (error) {
+      // Back off exponentially on consecutive failures (5s, 10s, 20s, 40s, capped at 60s) and reset when the endpoint changes.
+      const curIdentity = `${instanceId}|${config.endpoint}|${config.token}`
+      if (curIdentity !== failureIdentity) { failures = 0; failureIdentity = curIdentity }
       failures += 1
       const failed = pollFailure(failures, config.failuresBeforeError, error)
       if (!signal.aborted && failed) ctx.report(instanceId, failed)
+      await pause(pollBackoffMs(failures, config.pollSeconds), signal)
+      continue
     }
     await pause(config.pollSeconds * 1000, signal)
   }
@@ -801,6 +814,8 @@ export function oneBotKind(kind: string, title: { zh: string; en: string }, desc
   title,
   description,
   schema: QqConfigSchema,
+  // Only QQ is enabled out of the box; WeChat and WeCom start disabled so a fresh QQ-only install never spams bridge errors.
+  ...(kind === 'qq' ? {} : { defaultEnabled: false }),
   fields: [
     { key: 'endpoint', type: 'text', pattern: 'https?://\\S+', label: { zh: 'OneBot 端点', en: 'OneBot endpoint' },
       hint: { zh: 'OneBot v11 的 HTTP 地址，通常是 http://127.0.0.1:3000。', en: 'The OneBot v11 HTTP address, usually http://127.0.0.1:3000.' } },

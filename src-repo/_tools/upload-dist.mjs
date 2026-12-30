@@ -14,6 +14,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import crypto from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 
@@ -29,7 +30,7 @@ const argOf = flag => {
 const hasFlag = flag => process.argv.includes(flag)
 
 function defaultVersionFromSource() {
-  const pkgPath = path.join(ROOT, '02-修改后源码', 'package.json')
+  const pkgPath = [path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '当前源码', 'package.json'), path.join(ROOT, 'src-repo', 'package.json')].find(p => fs.existsSync(p)) || path.join(ROOT, 'package.json')
   if (fs.existsSync(pkgPath)) {
     return JSON.parse(fs.readFileSync(pkgPath, 'utf8')).version
   }
@@ -59,14 +60,16 @@ if (IS_PRERELEASE_TAG && !PRERELEASE && !DRAFT) {
 
 function readToken() {
   if (process.env.GH_TOKEN) return process.env.GH_TOKEN.trim()
-  const candidates = ['D:/DeepSeekHarness/.secrets/gh_tok.txt', path.join(process.env.TEMP || '', 'gh_tok.txt')]
+  const candidates = process.env.SA_TOKEN_FILE ? [process.env.SA_TOKEN_FILE] : []
   for (const candidate of candidates) {
     try {
       const value = fs.readFileSync(candidate, 'utf8').trim()
       if (value) return value
     } catch { /* try next */ }
   }
-  throw new Error(`no GitHub token: set GH_TOKEN or put one at ${candidates.join(' or ')}`)
+  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN.trim()
+  try { const out = execFileSync(process.env.GH_CLI || 'gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); if (out) return out } catch {}
+  throw new Error('no GitHub token: set GH_TOKEN / GITHUB_TOKEN, pass SA_TOKEN_FILE, or run `gh auth login`')
 }
 const TOKEN = DRY ? '' : readToken()
 

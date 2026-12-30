@@ -53,8 +53,17 @@ const BLOCKS: Record<'policy' | 'eval' | 'executor' | 'routing' | 'budget' | 'so
     guard: (current, candidate, origin) => { if (origin !== 'panel' && environment(current) !== environment(candidate)) throw new UserError('panelOnlyEnvironment') },
   },
   source: {
-    parse: (value, sources, id) => sources.validate(id, z.object({ enabled: z.boolean(), config: z.unknown() }).parse(value)),
-    merge: (settings, value, id) => ({ ...settings, sources: { ...settings.sources, [id]: value as SettingsValue['sources'][string] } }),
+    parse: (value, sources, id) => {
+      const { enabled, config } = z.object({ enabled: z.boolean(), config: z.unknown() }).parse(value)
+      // Turning a Source off must always succeed even when its form fields are still blank or unreachable.
+      if (!enabled) return { enabled: false, config: config && typeof config === 'object' && !Array.isArray(config) ? config : {} }
+      return sources.validate(id, { enabled, config })
+    },
+    merge: (settings, value, id) => {
+      const v = value as { enabled: boolean; config: Record<string, unknown> }
+      const prev = settings.sources[id]?.config ?? {}
+      return { ...settings, sources: { ...settings.sources, [id]: { enabled: v.enabled, config: v.enabled ? v.config : { ...prev, ...v.config } } } }
+    },
     // Only the management panel may switch source accounts.
     guard: (current, candidate, origin) => { if (origin !== 'panel' && setupChanged(current, candidate)) throw new UserError('panelOnlyAccounts') },
   },
@@ -204,7 +213,10 @@ export class Settings {
       }
     }
     rules.guard?.(current, candidate, origin)
-    if (setupChanged(current, candidate)) await this.host.setup.checkAccounts(block, candidate)
+    const disablingOnly = block.startsWith('source:')
+      && (value as { enabled?: unknown })?.enabled === false
+      && (current.sources[block.slice(7)]?.enabled ?? true) === true
+    if (setupChanged(current, candidate) && !disablingOnly) await this.host.setup.checkAccounts(block, candidate)
     if (stale()) throw new SettingsConflict('Settings changed during the checks. Reload before saving.')
     // Re-read current settings after async checks in case unrelated blocks were saved concurrently.
     const old = store.settings()

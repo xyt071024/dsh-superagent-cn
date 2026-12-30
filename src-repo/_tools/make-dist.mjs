@@ -15,24 +15,28 @@
  *   Super-Agent-Clean-Plugin-Any-Platform-Purge-v0.2.0.tgz
  */
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve as path_resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { gunzipSync } from 'node:zlib'
 import { installNative } from './install-native.mjs'
 
-const ROOT = 'D:/DeepSeekHarness'
-const PKG = 'C:/Users/ASUS/Desktop/Super-Agent-项目完整备份-20261115/_packages'
+const MAINT_ROOT = path_resolve('..')
+const BUILD_WS = process.env.SA_WORKSPACE_ROOT || path_resolve('.')
+const ROOT = process.env.SA_DSH_ROOT || path.join(BUILD_WS, '_dsh-root')
+const PKG = process.env.SA_PKG_DIR || path.join(BUILD_WS, '_packages')
 /**
  * 输出到工作区之外。
  *
- * `D:\DeepSeekHarness` 上有一条 `Everyone :: DeleteSubdirectoriesAndFiles :: Deny` 的 ACL（沙箱用来护住工作区）。
+ * 若系统盘对工作区设了 `Everyone :: DeleteSubdirectoriesAndFiles :: Deny` 的 ACL（沙箱用来护住工作区）。
  * 它会让从这里复制出去的 node.exe 在**运行时**写任何文件都 EPERM —— 实测同一个 exe 移到别处就正常。
- * 所以暂存与打包都放在 `D:\sa-build`，最后只把成品 zip 移回来。
+ * 建议把 SA_STAGE_DIR 指到非工作区目录，最后只把成品 zip 移回来。
  */
-const OUT = process.env.SA_BUILD_OUT || 'C:/Users/ASUS/Desktop/Super-Agent-项目完整备份-20261115/_work'
-const STAGE_ROOT = process.env.SA_STAGE_DIR || STAGE_ROOT
+const OUT = process.env.SA_BUILD_OUT || path.join(BUILD_WS, '_work')
+const STAGE_ROOT = process.env.SA_STAGE_DIR || path.join(OUT, '_stage')
 const NODEBIN = join(ROOT, '_nodebin')
-const PROTO = 'C:/Users/ASUS/Desktop/Super-Agent-项目完整备份-20261115/02-修改后源码'
+const HERE = dirname(fileURLToPath(import.meta.url))
+const PROTO = process.env.SA_SOURCE_DIR || [path_resolve(HERE, '../../当前源码'), path_resolve(HERE, '..', 'src-repo'), path_resolve(HERE, 'src-repo')].find(p => existsSync(join(p, 'package.json'))) || path_resolve(HERE, '..', 'src-repo')
 const DSH_MIN = process.env.SA_DSH_MIN || join(ROOT, '_probe', 'dsh-min', 'node_modules')
 
 const VERSION = JSON.parse(readFileSync(join(PROTO, 'package.json'), 'utf8')).version ?? '0.2.0'

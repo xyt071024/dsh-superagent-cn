@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.8 (2026-12-31)
+
+### 默认体验与渠道修复
+- `routing.multiSession` 默认改为 `auto`；`stateDir` 内置按 profile 隔离的默认目录，`isolateEnvironment` 默认 `true`，只装 `.tgz` 裸包无需手工配置即可激活。
+- 关闭渠道（`enabled: false`）跳过格式强校验与连接预检直接停止轮询；OneBot 默认仅启用 QQ（微信/企微默认关闭，存量未改动过的出厂默认项自动关闭一次）。
+- OneBot 连续轮询失败改为指数退避（封顶 60 秒），修复失败后固定间隔死刷；邮箱 `address` 允许空串并通过运行期健康状态显示 `paused`。
+
+### 验收门禁与隐私卫生
+- brief 或计划中声明的验证命令优先于汇报模型传入的 `verification_command`；`extractExpectedFiles` 忽略「不要修改」类提及，补充英文/中文常见测试命令识别。
+- 清理脚本硬编码个人路径与 token 文件路径、测试个人 QQ 号，移除 `.bak` 与 `__pycache__`；`release_preflight.py` 新增相应拦截规则。
+
 ## v0.4.7
 
 ### 新增

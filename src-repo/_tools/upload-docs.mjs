@@ -10,21 +10,25 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 
 const OWNER = 'xyt071024'
 const REPO = 'dsh-superagent-cn'
-const ROOT = 'C:/Users/ASUS/Desktop/Super-Agent-项目完整备份-20261115'
+const HERE_DIR = path.dirname(fileURLToPath(import.meta.url))
+const ROOT = process.env.SA_WORKSPACE_ROOT || (fs.existsSync(path.resolve(HERE_DIR, '..', '..', '当前源码')) ? path.resolve(HERE_DIR, '..', '..', '..') : path.resolve(HERE_DIR, '..'))
 /**
  * The token lives outside %TEMP%: Windows disk cleanup removes that directory, and a token that disappears takes
  * the whole release pipeline with it. `GH_TOKEN` wins, then the two known files, and a miss says which paths it tried.
  */
 function readToken() {
   if (process.env.GH_TOKEN) return process.env.GH_TOKEN.trim()
-  const candidates = ['D:/DeepSeekHarness/.secrets/gh_tok.txt', process.env.TEMP + '/gh_tok.txt']
+  const candidates = process.env.SA_TOKEN_FILE ? [process.env.SA_TOKEN_FILE] : []
   for (const path of candidates) {
     try { const value = fs.readFileSync(path, 'utf8').trim(); if (value) return value } catch { /* try the next one */ }
   }
-  throw new Error(`no GitHub token: set GH_TOKEN or put one at ${candidates.join(' or ')}`)
+  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN.trim()
+  try { const out = execFileSync(process.env.GH_CLI || 'gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); if (out) return out } catch {}
+  throw new Error('no GitHub token: set GH_TOKEN / GITHUB_TOKEN, pass SA_TOKEN_FILE, or run `gh auth login`')
 }
 const TOKEN = readToken()
 const DRY = process.argv.includes('--dry')
@@ -52,13 +56,13 @@ async function put(remote, content, message) {
 }
 
 // 中文 README 是仓库门面；英文和日文各自独立成文，不在同一页并排放三种语言。
-const PAGES = path.join(ROOT, '_pages-0310')
+const PAGES = process.env.SA_PAGES_DIR || [path.join(ROOT, '工程源码', '发布维护', '网站页面输入'), path.join(ROOT, '_pages-0310')].find(p => fs.existsSync(p)) || path.join(ROOT, '_pages-0310')
 const files = [
-  ['README.md', path.join(ROOT, '_remote', 'README.md'), 'docs: README for v0.3.11'],
+  ['README.md', path.join(ROOT, '工程源码', '发布维护', '仓库发布素材', 'README.md'), 'docs: README for v0.3.11'],
   // 英文与日文各自整篇，不在同一页并排三种语言。
-  ['README.en.md', path.join(ROOT, '_remote', 'README.en.md'), 'docs: English README for v0.3.11'],
-  ['README.ja.md', path.join(ROOT, '_remote', 'README.ja.md'), 'docs: Japanese README for v0.3.11'],
-  ['CHANGELOG.md', path.join(ROOT, '_remote', 'CHANGELOG.md'), 'docs: changelog for v0.3.11'],
+  ['README.en.md', path.join(ROOT, '工程源码', '发布维护', '仓库发布素材', 'README.en.md'), 'docs: English README for v0.3.11'],
+  ['README.ja.md', path.join(ROOT, '工程源码', '发布维护', '仓库发布素材', 'README.ja.md'), 'docs: Japanese README for v0.3.11'],
+  ['CHANGELOG.md', path.join(ROOT, '工程源码', '发布维护', '仓库发布素材', 'CHANGELOG.md'), 'docs: changelog for v0.3.11'],
   // Pages 站点的安装页：三语各一份，下载链接里的版本号随发行版走。
   // 站点根是仓库根：中文首页与安装页在根，英文在 en/，日文在 ja/。
   ['install.html', path.join(PAGES, 'install.html'), 'docs: install page for v0.3.9'],

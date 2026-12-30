@@ -10,9 +10,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
+import { fileURLToPath } from 'node:url'
 
-const CACHE = 'C:/Users/ASUS/Desktop/Super-Agent-项目完整备份-20261115/_work/_native-cache'
-const STAGE = 'C:/Users/ASUS/Desktop/Super-Agent-项目完整备份-20261115/_work/_stage'
+const BUILD_ROOT = process.env.SA_BUILD_ROOT || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+const CACHE = process.env.SA_NATIVE_CACHE || path.join(BUILD_ROOT, '_work', '_native-cache')
+const STAGE = process.env.SA_STAGE_DIR || path.join(BUILD_ROOT, '_work', '_stage')
 
 /** 每个目标平台需要哪些原生包，版本取自 `_probe/dsh-min/node_modules` 里主包的 optionalDependencies。 */
 const NATIVE = {

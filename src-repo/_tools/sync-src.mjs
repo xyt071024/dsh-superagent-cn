@@ -8,18 +8,27 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 
 const OWNER = 'xyt071024', REPO = 'dsh-superagent-cn', PREFIX = 'src-repo'
-const ROOT = 'C:/Users/ASUS/Desktop/Super-Agent-项目完整备份-20261115'
-const SRC = path.join(ROOT, '02-修改后源码')
+const HERE_DIR = path.dirname(fileURLToPath(import.meta.url))
+const SRC = process.env.SA_SOURCE_DIR || [path.resolve(HERE_DIR, '..', '..', '当前源码'), path.resolve(HERE_DIR, '..', '..', 'src-repo')].find(p => fs.existsSync(path.join(p, 'package.json'))) || path.resolve(HERE_DIR, '..', '..', '当前源码')
+const ROOT = path.resolve(SRC, '..', '..')
 const DRY = process.argv.includes('--dry')
 
 function readToken() {
   if (process.env.GH_TOKEN) return process.env.GH_TOKEN.trim()
-  for (const p of ['D:/DeepSeekHarness/.secrets/gh_tok.txt', process.env.TEMP + '/gh_tok.txt']) {
-    try { const v = fs.readFileSync(p, 'utf8').trim(); if (v) return v } catch { /* next */ }
+  if (process.env.GITHUB_TOKEN) return process.env.GITHUB_TOKEN.trim()
+  if (process.env.SA_TOKEN_FILE && fs.existsSync(process.env.SA_TOKEN_FILE)) {
+    const v = fs.readFileSync(process.env.SA_TOKEN_FILE, 'utf8').trim()
+    if (v) return v
   }
-  throw new Error('no GitHub token: set GH_TOKEN or put one at D:/DeepSeekHarness/.secrets/gh_tok.txt')
+  try {
+    const out = execFileSync(process.env.GH_CLI || 'gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    if (out) return out
+  } catch { /* gh CLI not available or not logged in */ }
+  throw new Error('no GitHub token: set GH_TOKEN / GITHUB_TOKEN, pass SA_TOKEN_FILE=<path>, or run `gh auth login`')
 }
 const TOKEN = readToken()
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -72,7 +81,7 @@ function collect() {
   }
   // 构建脚本在 _build/，发布脚本在 _tools/；两处都找，避免同名脚本只同步一半。
   for (const name of TOOLS) {
-    const full = [path.join(ROOT, '_build', name), path.join(ROOT, '_tools', name)].find(p => fs.existsSync(p))
+    const full = [path.join(HERE_DIR, '..', '构建脚本', name), path.join(HERE_DIR, name), path.join(HERE_DIR, 'build', name)].find(p => fs.existsSync(p))
     if (full) out.push({ repo: `${PREFIX}/_tools/${name}`, local: full })
   }
   return out

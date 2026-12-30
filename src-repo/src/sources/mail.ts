@@ -26,7 +26,8 @@ export const SOURCE = 'mail'
  * password to an IMAP client, and both issue a separate one for it.
  */
 export const MailConfigSchema = z.object({
-  address: z.string().trim().regex(/^[^\s@]+@[^\s@]+$/, 'name@example.com').default(''),
+  // Allow an empty address so a blank/disabled mailbox passes schema validation; runtime pauses on mailConfigProblem.
+  address: z.string().trim().refine(value => value === '' || /^[^\s@]+@[^\s@]+$/.test(value), 'name@example.com').default(''),
   imapHost: z.string().trim().default('imap.qq.com'),
   imapPort: z.number().int().min(1).max(65535).default(993),
   imapSecure: z.boolean().default(true),

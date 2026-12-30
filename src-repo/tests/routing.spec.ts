@@ -72,9 +72,10 @@ describe('modelFor', () => {
 })
 
 describe('multiSession', () => {
-  it('opens several Sessions only when the operator chose auto', () => {
-    expect(multiSession(defaults)).toBe(false)
+  it('opens several Sessions by default (auto) and only refuses when explicitly set to single', () => {
+    expect(multiSession(defaults)).toBe(true)
     expect(multiSession(two)).toBe(true)
+    expect(multiSession(RoutingConfigSchema.parse({ multiSession: 'single' }))).toBe(false)
     expect(multiSession(undefined)).toBe(false)
   })
 })

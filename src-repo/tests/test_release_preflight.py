@@ -89,6 +89,44 @@ class ReleasePreflightTests(unittest.TestCase):
             self.assertEqual(len(issues), 1)
             self.assertIn('possible GitHub token', issues[0])
 
+    def test_personal_paths_qq_ids_and_backup_files_fail_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dist = Path(tmp)
+            ver = '0.4.8'
+            for os_name, arch in [('Windows', 'x64'), ('macOS', 'arm64'), ('macOS', 'x64'), ('Linux', 'x64')]:
+                write_bundle(
+                    dist / f'Super-Agent-Bundled-{os_name}-{arch}-v{ver}.zip',
+                    windows=(os_name == 'Windows'),
+                    version=ver,
+                )
+            (dist / f'Super-Agent-Plugin-v{ver}.tgz').write_bytes(make_plugin_tgz(ver))
+            self.assertEqual(preflight.run(dist, ver), [])
+
+            # 1. Non-placeholder user home path + secret store path in tools script (generic rule, built at runtime)
+            fake_path = b"const p = 'C:/Users/" + b"developer_pc/Desktop/proj'; const t = '.sec" + b"rets/gh_" + b"auth'\n"
+            write_bundle(
+                dist / f'Super-Agent-Bundled-Linux-x64-v{ver}.zip',
+                windows=False, version=ver,
+                extra_files={'tools/leak.mjs': fake_path},
+            )
+            # 2. .bak file inside plugin package must fail
+            bad_tgz = make_plugin_tgz(ver, extra={
+                'package/old.bak.js': b'console.log(1)',
+            })
+            (dist / f'Super-Agent-Plugin-v{ver}.tgz').write_bytes(bad_tgz)
+            issues = preflight.run(dist, ver)
+            self.assertTrue(any('possible developer machine path' in i for i in issues), issues)
+            self.assertTrue(any('possible personal secret-store path' in i for i in issues), issues)
+            self.assertTrue(any('backup or cache file not permitted' in i for i in issues), issues)
+            # 3. Placeholder comments like C:\Users\me\a.txt must NOT false-positive
+            write_bundle(
+                dist / f'Super-Agent-Bundled-Linux-x64-v{ver}.zip',
+                windows=False, version=ver,
+                extra_files={'tools/comment.txt': b'Example: C:\\Users\\me\\report.txt\n'},
+            )
+            (dist / f'Super-Agent-Plugin-v{ver}.tgz').write_bytes(make_plugin_tgz(ver))
+            self.assertEqual(preflight.run(dist, ver), [])
+
 
 if __name__ == '__main__':
     unittest.main()

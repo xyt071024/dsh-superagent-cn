@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.7-10b981?style=flat-square" alt="Release v0.4.7"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.8-10b981?style=flat-square" alt="Release v0.4.8"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -32,7 +32,7 @@ In short: **drop a complex task into your main chat, let Super Agent spin up ind
 ---
 
 
-### v0.4.7: Top-level chats open divisions out of the box, clean batch reporting
+### v0.4.8: Top-level chats open divisions out of the box, clean batch reporting
 - **Open a new chat and it can already split work**: no preset switching required — clicking "+ New chat" in the sidebar automatically gets `task_split` and the division tools with concise guidance while keeping every native file/shell tool.
 - **Per-division model override**: pass optional `model: { provider, model }` per division in dispatch or to `task_send` to switch only that division's model (validated live).
 - **One consolidated summary instead of piecemeal wake-ups**: progress reports are injected passively without waking turns; once all divisions reach terminal states (and any review finishes), a single `[division_batch_done]` report wakes the coordinator with every deliverable. Reworked reports after failed verification are never dropped by duplicate `event_id` checks.
@@ -85,13 +85,13 @@ Spawning multiple sessions is the easy part; keeping them reliable is where thin
 | **Official QQ Bot** | Tencent Open Platform bot credentials within its authorized scope |
 | **Feishu & Email (incl. Gmail)** | Feishu via `lark-cli` (supports `post` rich text, images, and clear `not_configured` setup diagnostics); email via standard IMAP + SMTP |
 
-**Per-channel readiness since v0.4.7**: QQ, WeChat, WeCom, mail and the official QQ bot each validate only their own settings and never block on the GitHub login check. Saving changes to these channels runs a live connection check immediately.
+**Per-channel readiness since v0.4.8**: QQ, WeChat, WeCom, mail and the official QQ bot each validate only their own settings and never block on the GitHub login check. Saving changes to these channels runs a live connection check immediately.
 
 **QR login and OneBot bridges, stated plainly**: personal QQ / WeChat / WeCom connect to a third-party OneBot-compatible bridge. QR login happens **on that bridge**, not inside this plugin—the plugin neither bundles a bridge nor renders a QR code itself. If a bridge (NapCat, Lagrange, SnowLuma, etc.) is already running on your machine, enter its `endpoint` and `token`. Set `eventEndpoint` to receive private messages over a live event WebSocket.
 
 ---
 
-**Automatic context handover & collaboration closure in v0.4.7**: Top-level chats are monitored for context pressure; short tasks compact in place at the threshold while long conversations hand over to a fresh session in the same sidebar, using a deterministic code-built snapshot (goal, TODOs, edited files, test results, constraints) with no extra summary LLM call. Downstream divisions never deadlock on failed upstream dependencies, `routing.globalMaxActive` caps concurrent division sessions globally, and completion reports are checked in code (expected files non-empty plus verification command), reworking failures up to 2 times before marking failed honestly. QQ cards gain a one-click bundled pure-protocol QQ bridge download (no local QQ client needed) with in-panel QR display and automatic endpoint/token/WebSocket fill-in; Feishu supports one-step AppID/AppSecret setup.
+**Automatic context handover & collaboration closure in v0.4.8**: Top-level chats are monitored for context pressure; short tasks compact in place at the threshold while long conversations hand over to a fresh session in the same sidebar, using a deterministic code-built snapshot (goal, TODOs, edited files, test results, constraints) with no extra summary LLM call. Downstream divisions never deadlock on failed upstream dependencies, `routing.globalMaxActive` caps concurrent division sessions globally, and completion reports are checked in code (expected files non-empty plus verification command), reworking failures up to 2 times before marking failed honestly. QQ cards gain a one-click bundled pure-protocol QQ bridge download (no local QQ client needed) with in-panel QR display and automatic endpoint/token/WebSocket fill-in; Feishu supports one-step AppID/AppSecret setup.
 
 ## Installation
 
@@ -113,11 +113,11 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 | Platform | Asset | Start / Install |
 |---|---|---|
-| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.7.zip` | Extract and run `start.cmd` |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.7.zip` | Extract and run `./start.sh` |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.7.zip` | Extract and run `./start.sh` |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.7.zip` | Extract and run `./start.sh` |
-| **Existing DSH Profile (plugin only)** | `Super-Agent-Plugin-v0.4.7.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.7.tgz` |
+| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.8.zip` | Extract and run `start.cmd` |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.8.zip` | Extract and run `./start.sh` |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.8.zip` | Extract and run `./start.sh` |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.8.zip` | Extract and run `./start.sh` |
+| **Existing DSH Profile (plugin only)** | `Super-Agent-Plugin-v0.4.8.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.8.tgz` |
 
 For a smooth first run, connect a model, check **Superagent → Settings** for division limits and daily token budget, and test on a small read-only audit task before wiring up external accounts. See the [Install Guide](https://xyt071024.github.io/dsh-superagent-cn/en/install.html) for details.
 

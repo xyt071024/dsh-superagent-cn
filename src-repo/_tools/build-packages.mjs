@@ -16,11 +16,10 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const ROOT = resolve(HERE, '..')
-// Redirected for this rebuild: the working tree here is `02-修改后源码`, which carries the current fixes. The old
-// `dsh-superagent-prototype` tree in D:\DeepSeekHarness is 104 files behind it and must not be packaged.
-const SOURCE = resolve(ROOT, '02-修改后源码')
-const OUT = join(ROOT, '_packages')
+const ROOT = process.env.SA_WORKSPACE_ROOT || (existsSync(resolve(HERE, '..', '..', '当前源码')) ? resolve(HERE, '..', '..', '..') : resolve(HERE, '..'))
+// Source tree resolution: prefers SA_SOURCE_DIR, then sibling 当前源码 (local maint layout) or src-repo.
+const SOURCE = process.env.SA_SOURCE_DIR || [resolve(HERE, '..', '..', '当前源码'), resolve(ROOT, 'src-repo')].find(p => existsSync(join(p, 'package.json'))) || resolve(HERE, '..', '..', '当前源码')
+const OUT = process.env.SA_PKG_DIR || join(resolve(SOURCE, '..'), '_packages')
 
 const MODES = ['stable', 'purge']
 const read = path => JSON.parse(readFileSync(path, 'utf8'))
