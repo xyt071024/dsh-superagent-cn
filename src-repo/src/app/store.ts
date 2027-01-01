@@ -15,7 +15,7 @@ export interface TimelinePlace { at: string; id: string }
 /** Why a message was dropped: its conversation can never receive it (`channelGone`), or its Source no longer listens to it (`channelIgnored`). */
 export type DropReason = 'channelGone' | 'channelIgnored'
 /** Outbound message receipt tracked in the outbox from the moment it is queued (`pending`, `sent`, or `dropped`); delivery attempt counts live on its `reply` effect. */
-export interface Receipt extends OutboundMessage { status: ReplyStatus; dropped?: { at: string; reason: DropReason } }
+export interface Receipt extends OutboundMessage { status: ReplyStatus; settledAt?: string; dropped?: { at: string; reason: DropReason } }
 /** A dropped outbound message receipt, with the timestamp and reason it was dropped. */
 export type Dropped = Receipt & { dropped: { at: string; reason: DropReason } }
 /** Saved settings snapshot with the policy version and ticket notifications it produced (`internal` saves have no origin). */
@@ -304,12 +304,29 @@ export class Store implements Repositories {
      * was withdrawn while being sent so its ID cannot be queued again.
      */
     settle: (message: OutboundMessage, outcome: 'sent' | DropReason): void => {
-      const settled = outcome === 'sent' ? { status: 'sent' } : { status: 'dropped', dropped: { at: new Date().toISOString(), reason: outcome } }
+      const at = new Date().toISOString()
+      const settled = outcome === 'sent' ? { status: 'sent', settledAt: at } : { status: 'dropped', settledAt: at, dropped: { at, reason: outcome } }
       const { id, channel, text, kind, ticketId } = message
       const updated = this.db.prepare("UPDATE outbox SET value = json_patch(value, ?) WHERE id = ? AND value ->> '$.status' = 'pending'")
         .run(JSON.stringify(settled), id)
       if (!Number(updated.changes)) this.db.prepare('INSERT OR IGNORE INTO outbox (id, value) VALUES (?, ?)')
         .run(id, JSON.stringify({ id, channel, text, kind, ...ticketId ? { ticketId } : {}, ...settled }))
+    },
+    /**
+     * Prunes settled receipts (`sent` or `dropped`) whose terminal timestamp (`settledAt`, or `dropped.at` for older dropped
+     * rows) is older than `olderThanMs` (default 7 days), up to `limit` rows (default 500).
+     * Pending receipts never expire and are never deleted, and legacy `sent` rows without a terminal timestamp are skipped.
+     */
+    pruneSettled: (options: { olderThanMs?: number; limit?: number; nowMs?: number } = {}): number => {
+      const { olderThanMs = 7 * 24 * 60 * 60 * 1000, limit = 500, nowMs = Date.now() } = options
+      const count = Math.max(0, Math.floor(limit))
+      if (!count || !Number.isFinite(nowMs - olderThanMs)) return 0
+      const cutoff = new Date(nowMs - olderThanMs).toISOString()
+      return Number(this.db.prepare(`DELETE FROM outbox WHERE rowid IN (
+        SELECT rowid FROM outbox WHERE value ->> '$.status' IN ('sent', 'dropped')
+          AND COALESCE(value ->> '$.settledAt', value ->> '$.dropped.at') IS NOT NULL
+          AND COALESCE(value ->> '$.settledAt', value ->> '$.dropped.at') < ?
+        ORDER BY rowid LIMIT ?)`).run(cutoff, count).changes)
     },
     /**
      * Withdraws a pending message that has not yet been sent.

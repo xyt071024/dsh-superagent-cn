@@ -132,6 +132,108 @@ describe('context archiver lifecycle', () => {
       await archiver.stop()
     } finally { vi.useRealTimers() }
   })
+
+  it('prunes oversized tool output and retries once when the summary request hits a context limit', async () => {
+    let pressure = 80
+    let calls = 0
+    const pruneSession = vi.fn(() => ({ pruned: [{}], charsRemoved: 12000 }))
+    const compactNow = vi.fn(async () => {
+      calls += 1
+      if (calls === 1) throw Object.assign(new Error('summary input exceeds context window'), { code: 'COMPACTION_SUMMARY_TOO_LARGE' })
+      pressure = 35
+      return { compactionId: 'c1', shadowedSeqs: [2, 3], shadowedTokenCount: 45000 }
+    })
+    const services = {
+      tokenMeter: { contextPressure: () => ({ pressureTokens: pressure, contextWindow: 100 }) },
+      compaction: { compactNow },
+      toolResultPruner: { pruneSession },
+    }
+    const agent = { status: 'idle', session: { id: 'w' }, runMaintenance: () => {},
+      ctx: { get: (name: string) => services[name as keyof typeof services] } } as unknown as Agent
+    const steer = vi.fn(async () => {})
+    const report = vi.fn()
+    const archiver = new ContextArchiver({ context: { get: () => undefined } as unknown as Context,
+      managed: () => [{ id: 'worker', agent }], budget: () => ({ enabled: true, percent: 65 }), steer, report, ticketOf: () => undefined })
+    await archiver.tick()
+    expect(pruneSession).toHaveBeenCalledTimes(1)
+    expect(compactNow).toHaveBeenCalledTimes(2)
+    expect(steer).toHaveBeenCalledTimes(1)
+    expect(report).not.toHaveBeenCalledWith(expect.stringContaining('archive failed'), 'error')
+    await archiver.stop()
+  })
+
+  it('never prunes or retries on non-limit errors such as auth failures or busy sessions', async () => {
+    const pruneSession = vi.fn(() => ({ pruned: [], charsRemoved: 0 }))
+    const compactNow = vi.fn(async () => { throw new Error('401 unauthorized: invalid api key') })
+    const services = {
+      tokenMeter: { contextPressure: () => ({ pressureTokens: 80, contextWindow: 100 }) },
+      compaction: { compactNow },
+      toolResultPruner: { pruneSession },
+    }
+    const agent = { status: 'idle', session: {}, runMaintenance: () => {},
+      ctx: { get: (name: string) => services[name as keyof typeof services] } } as unknown as Agent
+    const archiver = new ContextArchiver({ context: { get: () => undefined } as unknown as Context,
+      managed: () => [{ id: 'worker', agent }], budget: () => ({ enabled: true, percent: 65 }), steer: vi.fn(async () => {}),
+      report: vi.fn(), ticketOf: () => undefined })
+    await archiver.tick()
+    expect(compactNow).toHaveBeenCalledTimes(1)
+    expect(pruneSession).not.toHaveBeenCalled()
+    await archiver.stop()
+  })
+
+  it('treats a real compaction that drops pressure by less than 1% as effective instead of flagging it as unchanged', async () => {
+    let pressure = 80
+    const compactNow = vi.fn(async () => { pressure = 79.4; return { compactionId: 'c-small', shadowedSeqs: [1], shadowedTokenCount: 3000 } })
+    const services = {
+      tokenMeter: { contextPressure: () => ({ pressureTokens: pressure, contextWindow: 100 }) },
+      compaction: { compactNow },
+    }
+    const agent = { status: 'idle', session: {}, runMaintenance: () => {},
+      ctx: { get: (name: string) => services[name as keyof typeof services] } } as unknown as Agent
+    const steer = vi.fn(async () => {})
+    const report = vi.fn()
+    const archiver = new ContextArchiver({ context: { get: () => undefined } as unknown as Context,
+      managed: () => [{ id: 'worker', agent }], budget: () => ({ enabled: true, percent: 65 }), steer, report, ticketOf: () => undefined })
+    await archiver.tick()
+    expect(report).not.toHaveBeenCalledWith(expect.stringContaining('did not reduce context pressure'), 'error')
+    expect(report).toHaveBeenCalledWith(expect.stringContaining('archived at 80%, now 79%'), 'ready')
+    expect(steer).toHaveBeenCalledTimes(1)
+    // Cooldown now applies so a small shrink never produces a tight retry loop.
+    await vi.waitFor(() => expect(steer).toHaveBeenCalledTimes(1))
+    await archiver.stop()
+  })
+
+  it('hands off to a fresh session when compaction keeps failing on summary size even after pruning', async () => {
+    const compactNow = vi.fn(async () => { throw new Error('Maximum context length is 128000 tokens (CONTEXT_WINDOW_EXCEEDED)') })
+    const pruneSession = vi.fn(() => ({ pruned: [{}], charsRemoved: 5000 }))
+    const services = {
+      tokenMeter: { contextPressure: () => ({ pressureTokens: 90, contextWindow: 100 }) },
+      compaction: { compactNow },
+      toolResultPruner: { pruneSession },
+    }
+    const agent = { status: 'idle', session: {}, runMaintenance: () => {},
+      ctx: { get: (name: string) => services[name as keyof typeof services] } } as unknown as Agent
+    const relay = vi.fn(async () => ({ moved: 'worker-t9-r2' }))
+    const steer = vi.fn(async () => {})
+    const report = vi.fn()
+    const archiver = new ContextArchiver({ context: { get: () => undefined } as unknown as Context,
+      managed: () => [{ id: 'worker-t9', agent }], budget: () => ({ enabled: true, percent: 65 }), steer, report,
+      ticketOf: (s: string) => s.startsWith('worker-') ? s.slice('worker-'.length) : undefined,
+      relay: vi.fn(async () => ({ refused: 'undelivered messages' })) })
+    void relay
+    // Use a relay that refuses the first handover (e.g. undelivered messages) and accepts relief once compaction failed.
+    let refusedFirst = true
+    ;(archiver as unknown as { host: { relay: unknown } }).host.relay = async () => {
+      if (refusedFirst) { refusedFirst = false; return { refused: 'messages arriving' } }
+      return { moved: 'worker-t9-r2' }
+    }
+    await archiver.tick()
+    expect(compactNow).toHaveBeenCalledTimes(2)
+    expect(pruneSession).toHaveBeenCalledTimes(1)
+    expect(report).toHaveBeenCalledWith(expect.stringContaining('handed work over to worker-t9-r2 instead'), 'ready')
+    expect(steer).not.toHaveBeenCalled()
+    await archiver.stop()
+  })
 })
 
 describe('session relay', () => {

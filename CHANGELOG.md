@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.4.10 (2027-01-02)
+
+### 新增：分工会话自动归档与省 Token 调度
+- 新增 `SessionArchiveJanitor`：分工与复查会话终态后自动停轮并经 `workspaceRegistry.archiveSession` 归档；接力替换的旧代次会话提交后立即归档；启动时清扫已完成计划的遗留副本。
+- 归档账本 `sa-auto-archived:` 区分插件自动归档与用户手动归档：后续向插件归档的会话派活时自动解封，用户手动归档的会话永不自动解封；主会话与用户普通聊天永不自动归档。
+- 琐碎单步任务文本启发式拦截（`isTrivialSingleSessionTask` + `routing.autoOpenPolicy`），避免小任务为凑并行开新会话；跑完分工残余轮次与后台任务一并停止。
+
+### 移植官方 0.4.0-rc.2 机制（本机 DSH 保持 0.2.2-rc.1）
+- 上下文压缩：摘要过大/溢出时先裁剪超大工具输出再重试与兜底接力，修正保留工具结果时的「压缩未降低压力」误报。
+- 断点续跑：新增 `src/app/auto-resume.ts` 轮次标记与 `settled` 持久旗标、崩溃循环指数退避恢复、已安稳 settled 的 worker 重启跳过打扰。
+- Outbox 与邮件：同组串行跨组并发投递（默认并发 8）、`pending` 回执永不过期且已终结回执按期清理、邮件 RFC 5322 `In-Reply-To`/`References` 会话串联与 SMTP 头传递。
+- 分工调度：修复 `drainQueue` 与 `launchDivision` 锁互踩死锁，定时器驱动 offer 超时回退、认领超时两阶段回收与 TODO 防漏项 passive 提醒。
+
+### 修复
+- 验收门禁超时默认提至 180 秒（`executor.divisionVerifyTimeoutMs` 可配）；`MODULE_NOT_FOUND` 等环境路径错误放行并告警，不再触发无效模型返工。
+- 修正源码目录测试时 profile 版本探测误读外层宿主 `profiles/web` 版本的问题。
+
 ## v0.4.9 (2027-01-01)
 
 ### 上下文压缩、新窗口交接与协作调度修复
@@ -7,10 +24,10 @@
 - drainQueue 补起排队分工前严格核对前置依赖已全部进入终态，并传递 upstreamResolution 解析的真实上游成果而非占位字符串。
 
 ### 多账号实例隔离与渠道、验收细节
-- 后缀实例（如 qq-work）的 scope/channelAllowed/link/epliesTo/	hreadContext 全部按所属 kind 解析并使用实例自身配置；Trigger source 存实例 id、后缀实例 Trigger ID 加实例前缀防撞车；支持实例级独立策略白名单与准入表（未配置回落到 kind）。
+- 后缀实例（如 qq-work）的 scope/channelAllowed/link/repliesTo/threadContext 全部按所属 kind 解析并使用实例自身配置；Trigger source 存实例 id、后缀实例 Trigger ID 加实例前缀防撞车；支持实例级独立策略白名单与准入表（未配置回落到 kind）。
 - 后缀实例健康上报使用独立条目 <name>:<instanceId>，修复 ctx.report 抛错及 .catch 二次抛错导致宿主进程退出；OneBot 后缀实例支持通过 HTTP 新建且 Setup.checkAccounts/setupChanged 正确预检与热重载。
 - OneBot 监督循环在零启用实例时常驻运行；表单保存 OneBot 且网关已登录时自动探测回填 eventEndpoint；GitHub 轮询连续失败指数退避（封顶 5 分钟）；自检不再对从未配置的出厂飞书/邮箱报 source_paused。
-- 概览页 judged 扣除门控直接拦截的消息并归入 iltered；验收命令保留多段位置参数与 "" 空参数。
+- 概览页 judged 扣除门控直接拦截的消息并归入 filtered；验收命令保留多段位置参数与 "" 空参数。
 ## v0.4.8 (2026-12-31)
 
 ### 默认体验与渠道修复

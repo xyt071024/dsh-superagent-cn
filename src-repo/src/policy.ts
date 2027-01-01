@@ -128,6 +128,12 @@ export const RoutingConfigSchema = z.object({
   allow: z.array(ModelIdSchema).default([]),
   /** Estimates below this percentage run on the cheapest approved model; at or above it the strongest approved one. */
   difficultyThreshold: z.number().int().min(LIMITS.difficultyThreshold.min).max(LIMITS.difficultyThreshold.max).default(60),
+  /**
+   * How aggressively `orchestrator_dispatch` opens extra sessions for tasks it judges trivial.
+   * `'balanced'` (default) refuses obvious trivial single-step asks; `'strict'` also refuses small 1–2 item splits of
+   * trivial asks; `'off'` restores legacy permissive behavior.
+   */
+  autoOpenPolicy: z.enum(['balanced', 'strict', 'off']).optional(),
 }).strict()
 export type RoutingConfig = z.infer<typeof RoutingConfigSchema>
 /**
@@ -152,6 +158,10 @@ export const BudgetConfigSchema = z.object({
   longTaskMinutes: z.number().int().min(LIMITS.longTaskMinutes.min).max(LIMITS.longTaskMinutes.max).default(10),
   /** 每天的 token 上限；0 表示不限。超了不再派新活，但已经在跑的跑完。 */
   dailyTokens: z.number().int().min(0).default(0),
+  /** 自动归档 SA 派生并已结束的副本会话（分工会话、接力换下来的旧 worker 会话），不藏用户自己的聊天窗口；未设置视为 true。 */
+  autoArchiveSessions: z.boolean().optional(),
+  /** 分工会话进入终态后多久（秒）自动从侧栏归档；未设置或 0 = 计划收口后立即归档（同计划未完的分工最多保留 120 秒协作窗口）。 */
+  autoArchiveDelaySeconds: z.number().int().min(0).max(86400).optional(),
 }).strict()
 export type BudgetConfig = z.infer<typeof BudgetConfigSchema>
 export const EvalConfigSchema = z.object({
@@ -171,6 +181,8 @@ export const ExecutorConfigSchema = z.object({
   divisionAutoVerify: z.boolean().optional(),
   /** Max automatic rework rounds when division verification fails before reporting failed honestly. */
   divisionVerifyMaxRounds: z.number().int().min(0).max(5).optional(),
+  /** Timeout for one division verification command (ms). Long test suites need minutes, not 30s. Default 180s. */
+  divisionVerifyTimeoutMs: z.number().int().min(5_000).max(900_000).optional(),
   /** Shell command timeout hint (ms) under which foreground commands may run before backgrounding. */
   foregroundShellMs: z.number().int().min(1000).max(120000).optional(),
   maxWorkers: z.number().int().min(LIMITS.maxWorkers.min).max(LIMITS.maxWorkers.max).default(3),

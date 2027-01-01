@@ -99,6 +99,32 @@ export function bodyOf(raw: string): string {
   return raw.slice(split.index + split[0].length).slice(0, 8_000).trim()
 }
 
+/** Extracts message IDs (`<...>`) from a References or In-Reply-To header value. */
+function messageIdsOf(value: string): string[] {
+  const ids = [...value.matchAll(/<[^<>]+>/g)].map(match => match[0])
+  return ids.length ? ids : value.split(/[\s,]+/).map(part => part.trim()).filter(Boolean)
+}
+
+/** `Re:`/`Fwd:` prefixes stack only once on outbound subjects; returns a clean reply subject. */
+function replySubject(subject: string): string {
+  return /^(?:re|fwd?)\s*:/i.test(subject.trim()) ? subject : `Re: ${subject}`
+}
+
+interface MailHeaders { messageId: string; inReplyTo?: string; references?: string; subject: string }
+
+function threadingOf(mail: MailHeaders): { threadId: string; address: Record<string, string>; meta: Record<string, string> } {
+  const inReplyIds = mail.inReplyTo ? messageIdsOf(mail.inReplyTo) : []
+  const refIds = mail.references ? messageIdsOf(mail.references) : []
+  const root = inReplyIds[0] ?? refIds[0] ?? mail.messageId
+  const threadId = `mail:${root}`
+  const references = mail.references ? `${mail.references.trim()} ${mail.messageId}` : mail.messageId
+  return {
+    threadId,
+    address: { subject: replySubject(mail.subject), inReplyTo: mail.messageId, references },
+    meta: { ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}), ...(mail.references ? { references: mail.references } : {}) },
+  }
+}
+
 /** Turns a fetched message into a Trigger, or undefined when it carries nothing a person wrote. */
 export function triggerOf(raw: string, config: MailConfig, mailbox: string, seq: number): Trigger | undefined {
   const sender = addressOf(header(raw, 'From'))
@@ -107,7 +133,10 @@ export function triggerOf(raw: string, config: MailConfig, mailbox: string, seq:
   // A copy of what the agent sent comes back through the same inbox; answering it would loop.
   if (sender === own) return undefined
   const messageId = header(raw, 'Message-ID') || `${mailbox}:${seq}`
+  const inReplyTo = header(raw, 'In-Reply-To')
+  const references = header(raw, 'References')
   const subject = header(raw, 'Subject')
+  const threading = threadingOf({ messageId, inReplyTo, references, subject })
   const date = header(raw, 'Date')
   const at = Number.isFinite(Date.parse(date)) ? new Date(date).toISOString() : new Date().toISOString()
   const text = [...subject ? [`主题：${subject}`] : [], bodyOf(raw)].filter(Boolean).join('\n\n')
@@ -115,15 +144,15 @@ export function triggerOf(raw: string, config: MailConfig, mailbox: string, seq:
   return {
     id: `mail:${messageId}`,
     source: SOURCE,
-    threads: [{ source: SOURCE, id: `mail:${messageId}` }],
+    threads: [{ source: SOURCE, id: threading.threadId }],
     // An inbox receives mail addressed to it by definition; the Policy decides whether this sender may originate work.
     actor: { source: SOURCE, id: sender, name: decodeHeader(header(raw, 'From')) },
     human: true,
     addressed: 'direct',
     at,
     text,
-    channel: { source: SOURCE, thread: `mail:${messageId}`, address: { to: sender, subject: `Re: ${subject}` } },
-    meta: { messageId, mailbox, seq, subject },
+    channel: { source: SOURCE, thread: threading.threadId, address: { to: sender, ...threading.address } },
+    meta: { messageId, mailbox, seq, subject, from: sender, ...threading.meta },
   }
 }
 
@@ -146,16 +175,20 @@ export function mimeTrigger(mail: Email, config: MailConfig, mailbox: string, se
   const sender = mail.from?.address?.trim().toLowerCase() ?? ''
   if (!sender || sender === config.address.toLowerCase()) return undefined
   const messageId = mail.messageId || `${mailbox}:${seq}`
+  const headerValue = (name: string) => mail.headers.find(item => item.key.toLowerCase() === name.toLowerCase())?.value ?? undefined
+  const inReplyTo = mail.inReplyTo || headerValue('in-reply-to')
+  const references = mail.references || headerValue('references')
   const subject = mail.subject || ''
+  const threading = threadingOf({ messageId, inReplyTo, references, subject })
   const at = mail.date && Number.isFinite(Date.parse(mail.date)) ? new Date(mail.date).toISOString() : new Date().toISOString()
   const body = (mail.text || (mail.html ? htmlText(mail.html) : '')).slice(0, 8000).trim()
   const text = [...subject ? [`主题：${subject}`] : [], body].filter(Boolean).join('\n\n')
   if (!text.trim()) return undefined
   return {
-    id: `mail:${messageId}`, source: SOURCE, threads: [{ source: SOURCE, id: `mail:${messageId}` }],
+    id: `mail:${messageId}`, source: SOURCE, threads: [{ source: SOURCE, id: threading.threadId }],
     actor: { source: SOURCE, id: sender, name: mail.from?.name || sender }, human: true, addressed: 'direct', at, text,
-    channel: { source: SOURCE, thread: `mail:${messageId}`, address: { to: sender, subject: `Re: ${subject}` } },
-    meta: { messageId, mailbox, seq, subject },
+    channel: { source: SOURCE, thread: threading.threadId, address: { to: sender, ...threading.address } },
+    meta: { messageId, mailbox, seq, subject, from: sender, ...threading.meta },
   }
 }
 
@@ -216,8 +249,9 @@ async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   }
 }
 
-/** Send in-process; keep the existing SMTP host, port, TLS and app-password settings. */
-export async function sendMail(config: MailConfig, to: string, subject: string, text: string): Promise<void> {
+/** Send in-process; keep the existing SMTP host, port, TLS and app-password settings, plus optional RFC 5322 threading headers. */
+export async function sendMail(config: MailConfig, to: string, subject: string, text: string,
+  headers?: { inReplyTo?: string; references?: string }): Promise<void> {
   const transport = nodemailer.createTransport({
     host: config.smtpHost,
     port: config.smtpPort,
@@ -229,7 +263,9 @@ export async function sendMail(config: MailConfig, to: string, subject: string, 
     socketTimeout: 90_000,
   })
   try {
-    await transport.sendMail({ from: config.address, to, subject, text })
+    await transport.sendMail({ from: config.address, to, subject, text,
+      ...headers?.inReplyTo ? { inReplyTo: headers.inReplyTo } : {},
+      ...headers?.references ? { references: headers.references } : {} })
   } finally {
     transport.close()
   }
@@ -241,8 +277,10 @@ const channel: SourceChannel<MailConfig> = {
     if (!config.address || !config.secret) throw new Error('The Mail Source has no address or app password yet')
     const to = message.channel.address.to
     if (!to) throw new Error('Missing mail recipient')
-    const subject = message.channel.address.subject ?? 'Reply'
-    await sendMail(config, to, subject, message.text)
+    const subject = replySubject(message.channel.address.subject ?? 'Reply')
+    await sendMail(config, to, subject, message.text, {
+      inReplyTo: message.channel.address.inReplyTo, references: message.channel.address.references,
+    })
     return 'sent'
   },
   link(address, links) {
@@ -253,13 +291,15 @@ const channel: SourceChannel<MailConfig> = {
 
 const threadContext: ThreadContext<MailConfig> = {
   messageId: trigger => String(trigger.meta.messageId ?? trigger.id),
-  // A mail Thread is one message; there is no conversation to page through beyond the headers already carried.
+  // Replies sharing In-Reply-To/References aggregate into one mail Thread without extra IMAP fetches; the conversation context
+  // across turns comes from the inbound Triggers recorded on that Thread, while this reader returns the known message headers.
   async read(commands, trigger, part) {
     void commands
     if (part !== 'thread') return { messages: [], body: {} }
     const message: ContextMessage = { id: String(trigger.meta.messageId ?? trigger.id), from: trigger.actor.name ?? trigger.actor.id,
       at: trigger.at, text: trigger.text }
-    return { messages: [message], body: {} }
+    return { messages: [message], body: { thread: trigger.threads[0]?.id ?? '', messageId: trigger.meta.messageId,
+      subject: trigger.meta.subject, inReplyTo: trigger.meta.inReplyTo, references: trigger.meta.references, from: trigger.meta.from } }
   },
 }
 

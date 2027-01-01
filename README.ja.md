@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.9-10b981?style=flat-square" alt="Release v0.4.9"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.10-10b981?style=flat-square" alt="Release v0.4.9"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -113,11 +113,11 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 | 対象環境 | 配布ファイル | 起動・導入方法 |
 |---|---|---|
-| **Windows x64**（Node＋DSH 同梱） | `Super-Agent-Bundled-Windows-x64-v0.4.9.zip` | 解凍して `start.cmd` を実行 |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.9.zip` | 解凍して `./start.sh` を実行 |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.9.zip` | 解凍して `./start.sh` を実行 |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.9.zip` | 解凍して `./start.sh` を実行 |
-| **既存 DSH 環境向け単体プラグイン** | `Super-Agent-Plugin-v0.4.9.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.9.tgz` |
+| **Windows x64**（Node＋DSH 同梱） | `Super-Agent-Bundled-Windows-x64-v0.4.10.zip` | 解凍して `start.cmd` を実行 |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.10.zip` | 解凍して `./start.sh` を実行 |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.10.zip` | 解凍して `./start.sh` を実行 |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.10.zip` | 解凍して `./start.sh` を実行 |
+| **既存 DSH 環境向け単体プラグイン** | `Super-Agent-Plugin-v0.4.10.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.10.tgz` |
 
 初回起動後はまずモデルを設定し、**Superagent → 設定** で分担上限と日次トークン予算を確認してから、読み取り専用の小さな調査タスクで感触を確かめるのがおすすめです。詳しくは [導入ガイド](https://xyt071024.github.io/dsh-superagent-cn/ja/install.html) をご覧ください。
 

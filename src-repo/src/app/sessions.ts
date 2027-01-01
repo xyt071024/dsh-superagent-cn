@@ -22,6 +22,7 @@ import type { RoleModel, Settings } from '../policy.ts'
 import type { UsageMeter } from './usage.ts'
 import { KV } from '../kv.ts'
 import type { RegisterTool, Tool } from './tools/tool.ts'
+import type { SessionArchiveJanitor } from './session-archive.ts'
 
 /** Host dependencies used by `Sessions`. */
 export interface SessionsHost {
@@ -705,9 +706,19 @@ export class Sessions {
     const result = await this.ctx.sessionController.resolveAgent(sessionId as SessionId)
     return !('error' in result) && await this.agentDelivery.holds(result.agent, key(requestId))
   }
+  /**
+   * Injected after construction by Runtime (`SessionArchiveJanitor`). When set, delivering new work to a session that SA
+   * auto-archived first lifts SA's archive mark so the turn is not rejected by the host's `ArchivedSessionGate`. Sessions
+   * archived by a person in the UI are left untouched.
+   */
+  autoArchiveJanitor?: Pick<SessionArchiveJanitor, 'archivedByUs' | 'unarchiveForDelivery'>
+
   /** Deliver a message once per request id: to the next turn, the current one, or `inject`ed with its label without waking the agent. */
   async prompt(sessionId: string, requestId: string, text: string, mode: 'queue' | 'steer' | { inject: string }, authorize?: () => void,
     accepted?: () => void): Promise<void> {
+    if (this.autoArchiveJanitor?.archivedByUs(sessionId)) {
+      await this.autoArchiveJanitor.unarchiveForDelivery(sessionId)
+    }
     const result = await this.ctx.sessionController.resolveAgent(sessionId as SessionId)
     if ('error' in result) throw result.error
     await this.agentDelivery.send(result.agent, key(requestId), text, mode, this.host.lifetime, authorize, accepted)
@@ -887,10 +898,10 @@ export class Sessions {
           return [
             '## Super Agent · Interactive Workspace Coordination Mode',
             `You are running in interactive "Super Agent · Auto-Division Coordination" mode (max extra division sessions: ${routing.maxSessions}, difficulty threshold: ${routing.difficultyThreshold}%). You can also pass short aliases \`task_split\`, \`task_send\`, \`task_status\`, \`task_list\`.`,
-            '- For simple single-step requests, answer or finish directly in this conversation without opening extra sessions.',
-            '- For complex tasks with multiple separable deliverables (e.g., splitting API/UI/test/docs), proactively call `orchestrator_dispatch` (or `task_split`) to open parallel division conversations in the same workspace sidebar. Give each division a disjoint file scope so they never overwrite each other.',
+            '- Save API budget: keep simple, single-step, localized edits, short Q&A, or small reviews in this conversation — NEVER open division sessions for them. Only open divisions for genuinely large tasks with several independent heavy deliverables that truly benefit from parallel work, and open only as many divisions as needed (2-3 for a big task is usually enough, never for show).',
+            '- For genuinely large tasks with separable deliverables, call `orchestrator_dispatch` (or `task_split`) with disjoint file scopes so divisions never overwrite one file.',
             '- Only pass `model` on a division or `orchestrator_division_send` when the user asks for a specific model on that division; otherwise divisions inherit this chat\'s active model.',
-            '- Reports arrive via `[division_report]` messages. While any division is still non-terminal, do not prematurely declare the whole task finished; when all divisions reach a terminal state (or when asked), synthesize one consolidated answer with verified file/test evidence.',
+            '- Reports arrive via `[division_report]` messages. Do not poll `task_status`/`task_list` in a loop — trust batch reports, and only check on demand. Finished division and review copy sessions are automatically quiesced and archived from the sidebar so they stop consuming API calls; if you later send new work to an auto-archived division, SA unarchives it automatically.',
             '- A report rejected by the code-level verification gate with `[自动验收未通过]` is NOT recorded as complete: fix and re-report with a fresh `event_id`.',
           ].join('\n')
         },

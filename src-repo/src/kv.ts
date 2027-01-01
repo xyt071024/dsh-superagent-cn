@@ -107,6 +107,14 @@ export interface DivisionRecord {
   result?: string
   /** 当前分工的结构化执行步骤清单。 */
   todos?: DivisionTodoItem[] | undefined
+  /** 最后一次调用 `orchestrator_division_todo` 更新清单的时刻（用于防漏项提醒计时，不作为工作活跃度计时）。 */
+  todoUpdatedAt?: string | undefined
+  /** 上一次发出清单防漏项提醒的时刻（同一间隔窗口内不重复提醒）。 */
+  todoReminderLastAt?: string | undefined
+  /** 上次发出清单提醒时清单的内容指纹；清单真正变化过即重置提醒节奏。 */
+  todoReminderSignature?: string | undefined
+  /** 发出清单提醒时该分工已经完成的助手步数（由分工或模型步事件计数）。 */
+  todoReminderStep?: number | undefined
   /** 当前分工的要求修订号（计划修改或复查打回重做时递增，M07-k）。 */
   revision?: number | undefined
   /** 历次已完成修订的历史成果记录（M07-k）。 */
@@ -225,6 +233,10 @@ export interface DivisionWorkItem {
   ownerDivisionId: string
   /** 当前实际领取执行该项的分工 ID（空闲或等待依赖成员补位）。 */
   assigneeDivisionId?: string | undefined
+  /** 当前领取人认领该项的时刻（用于认领后长期无提交、无合并进展的停滞回收）。 */
+  claimedAt?: string | undefined
+  /** 最近一次认领停滞提醒的时刻（同一提醒窗口内不重复轰炸原负责人和认领人）。 */
+  claimStaleNoticeAt?: string | undefined
   dependsOn: string[]
   status: WorkItemStatus
   deliverable?: string | undefined
@@ -267,7 +279,7 @@ export interface DivisionPeerMessage {
   id: string
   fromDivisionId: string
   toDivisionId: string
-  kind: 'help_request' | 'clarification' | 'claim_notice' | 'handoff_result' | 'merge_confirm' | 'work_offer' | 'merge_failed' | 'review_result'
+  kind: 'help_request' | 'clarification' | 'claim_notice' | 'handoff_result' | 'merge_confirm' | 'work_offer' | 'merge_failed' | 'review_result' | 'claim_stale' | 'claim_timeout'
   content: string
   itemId?: string | undefined
   eventId: string
@@ -276,7 +288,7 @@ export interface DivisionPeerMessage {
 
 /** 派工、补位、超时回退、合并与复核的审计轨迹。 */
 export interface DivisionHandoffAudit {
-  kind: 'dispatch' | 'offer' | 'claim' | 'offer_timeout' | 'merge_failed' | 'merged' | 'review'
+  kind: 'dispatch' | 'offer' | 'claim' | 'offer_timeout' | 'merge_failed' | 'merged' | 'review' | 'claim_stale' | 'claim_timeout' | 'todo_reminder'
   actor: string
   itemId?: string | undefined
   at: string
@@ -409,7 +421,14 @@ export const KV = {
   runtime: { masterId: record<string>('master-id'), masterPrevious: record<string[]>('master-previous'),
     /** 主协调会话切换指针已提交但尚未确认激活时的持久记录，用于重启/恢复时幂等重唤醒。 */
     masterActivation: record<{ target: string; generation: number }>('master-activation'),
-    usage: record<{ day: string; tokens: number }>('daily-usage') },
+    usage: record<{ day: string; tokens: number }>('daily-usage'),
+    /**
+     * Restart-recovery guard (`src/app/auto-resume.ts`), borrowing official `@deepseek-ai/dsh-session-auto-resume`:
+     * `settled` turns true once the host stays up past `settleMs` without launching another restoration. A false value
+     * found at the next start means the previous run stopped during startup or recovery (crash loop), so recovery backs
+     * off instead of immediately storming every interrupted session again.
+     */
+    recovery: record<{ settled: boolean; epoch: number; startedAt: string; lastRecoveryAt?: string; recoveries: number }>('recovery-guard') },
   /** Sessions: prompt revisions each Session has worked under, ordered oldest first; the last entry (`.at(-1)`) is its active revision. */
   sessions: { prompts: family<number[], [session: string]>('session-prompts:'),
     teamModels: family<{ inherited: { provider: string; model: string; reasoningEffort?: string } | null; models: ({ provider: string; model: string; reasoningEffort?: string } | null)[]; overrides?: Record<string, { provider: string; model: string; reasoningEffort?: string }> | undefined; max: number; slots: Record<string, number>; autoHard?: boolean }, [ticket: string]>('team-models:'),
@@ -445,7 +464,28 @@ export const KV = {
     /** §4.2 投机执行草稿记录：未发布草稿 → 原子认领交付 / 撤销 / 无价值静默丢弃。 */
     speculativeDraft: family<SpeculativeDraft, [draftId: string]>('speculative-draft:'),
     /** §4.2 投机执行草稿发件台账（按稳定 deliveryKey 索引，支持崩溃与重启后的幂等恢复）。 */
-    speculativeDelivery: family<SpeculativeDraftDeliveryRecord, [deliveryKey: string]>('speculative-delivery:') },
+    speculativeDelivery: family<SpeculativeDraftDeliveryRecord, [deliveryKey: string]>('speculative-delivery:'),
+    /**
+     * Durable per-session turn markers (`src/app/auto-resume.ts`): an entry exists only while a managed session's latest
+     * turn is open (or was cut off by a stop that preserved its inbox), and is removed only once its `turn/end` is settled
+     * with a non-interrupted reason or the turn is confirmed finished on inspection.
+     */
+    turnMarker: family<{
+      sessionId: string
+      turn: number
+      startedAt: string
+      title?: string
+      assignmentId?: string
+      ticketId?: string
+      kind: 'worker' | 'division' | 'master' | 'chat'
+      reason?: string
+    }, [session: string]>('turn-marker:'),
+    /**
+     * Durable ledger of sessions archived by SA itself (`src/app/session-archive.ts`). Only session ids present in
+     * this ledger are automatically unarchived when SA delivers new work to them; a session the operator archived by
+     * hand is never unarchived automatically.
+     */
+    autoArchived: family<{ at: string; reason: string }, [session: string]>('sa-auto-archived:') },
   /** Schema 11 migration: legacy main-Session queues imported into the effect table. */
   queues: { relays: record<{ id: string; text: string }[]>('relay-queue'), unsubscribed: record<string[]>('subscription-results'),
     prompts: record<number | null>('prompt-notification'), settings: record<number | null>('settings-notification') },

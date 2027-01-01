@@ -302,9 +302,8 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
     ...(host.divisions ? [
       tool({
         name: 'orchestrator_dispatch',
-        description: 'Open parallel division sessions for independent deliverables; finish single-part work here. '
-          + 'Pass one `divisions` entry per deliverable: `division_id`, `title`, `brief` (what it delivers and which files it owns; no two sessions may edit one file), optional `depends_on`, optional `model` (`{provider, model}`) for a specific division. '
-          + 'Reports arrive in one batch when all divisions finish, so do not poll.',
+        description: 'Open parallel division sessions for large tasks with separable independent deliverables. Do NOT use for small, single-part or one-step tasks — do those here. '
+          + 'Pass `divisions` (2+ entries for real parallel work): `division_id`, `title`, `brief` (disjoint file scope), optional `depends_on` and `model`. Reports arrive on finish; finished divisions are auto-stopped and auto-archived.',
         schema: z.object({
           task_id: z.string().optional(),
           title: z.string(),

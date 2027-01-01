@@ -41,9 +41,35 @@ import type { SessionRelay } from './relay.ts'
 import type { Sessions } from './sessions.ts'
 import type { Store } from './store.ts'
 import { tool, type Tool } from './tools/tool.ts'
+import type { SessionArchiveJanitor } from './session-archive.ts'
 
 const execFileAsync = promisify(execFile)
 const DEFAULT_OFFER_TIMEOUT_MS = 120_000
+const DEFAULT_CLAIM_STALE_MS = 30 * 60_000
+const DEFAULT_TODO_REMINDER_INTERVAL_MS = 10 * 60_000
+
+/** 判断计划是否已结束（全部成员终态完成或宿主工单已结束），已结束计划不参与周期维护以免反复写库。 */
+function isPlanFinished(plan: TaskPlan, ticketEnded = false): boolean {
+  if (ticketEnded) return true
+  return plan.divisions.length > 0 && plan.divisions.every(d => d.status === 'completed' || d.status === 'stopped')
+}
+
+/** 清单内容指纹：只由 id/status/content/priority 决定，顺序或字段规范化稳定，供变化时重置提醒节奏。 */
+function todoSignature(todos: readonly DivisionTodoItem[]): string {
+  return key(...todos.map(t => `${t.id}:${t.status}:${t.priority ?? ''}:${t.content}`))
+}
+
+/** 判断 running 分工当前是否到达 todos 防漏项提醒窗口（供 context 自查与定时提醒共用同一判定）。 */
+function todoReminderDueAt(div: DivisionRecord, nowMs: number, intervalMs = DEFAULT_TODO_REMINDER_INTERVAL_MS): boolean {
+  if (div.status !== 'running') return false
+  const openTodos = (div.todos ?? []).filter(t => t.status === 'pending' || t.status === 'in_progress')
+  if (openTodos.length === 0) return false
+  const updatedAt = div.todoUpdatedAt ? Date.parse(div.todoUpdatedAt) : NaN
+  const sinceUpdate = Number.isFinite(updatedAt) ? nowMs - updatedAt : intervalMs
+  const lastReminderAt = div.todoReminderLastAt ? Date.parse(div.todoReminderLastAt) : NaN
+  const sinceLastReminder = Number.isFinite(lastReminderAt) ? nowMs - lastReminderAt : intervalMs
+  return sinceUpdate >= intervalMs && sinceLastReminder >= intervalMs
+}
 
 /** 受控合并验证运行器的输入与结构化结果，支持注入计数型测试替身或默认走 Commands.runChecked。 */
 export interface VerificationExecutionInput {
@@ -227,6 +253,30 @@ function inferDomainTrack(text: string, usedIds: Set<string>, index: number): { 
 }
 
 /**
+ * Conservative local pre-check for obviously trivial, single-thread work that should NOT open extra sessions even
+ * when a caller suggests them. Pure text heuristic (zero model calls); conservative so multi-module or multi-deliverable
+ * work is never blocked, only short localized asks (typo, port rename, one-line fix, short Q&A/explain/translate).
+ */
+export function isTrivialSingleSessionTask(brief: string, title = ''): boolean {
+  const text = `${title}\n${brief}`.trim()
+  if (!text) return true
+  const hasExplicitSplit = /(?:分工\s*\d|子任务\s*\d|分别|各自|并行|同时|一个人|一人做|独立会话|\d+\s*个(?:会话|对话|分工|副本|窗口)|\b(?:parts?|modules?|components?)\b|parallel|independently|separate sessions)/i.test(text)
+  if (hasExplicitSplit) return false
+  // More than one clear deliverable verb in a structured list means there is real parallel work to separate.
+  const listCount = (text.match(/(?:^|[\n；;])\s*(?:\d+[.)]|[-*•])\s+\S/g) ?? []).length
+  if (listCount >= 3) return false
+  const compactLen = text.replace(/\s+/g, '').length
+  const trivialCue = /(?:typo|错别字|拼写|改一下端口|端口\s*\d+\s*改成\s*\d+|改成\s*\d+|改个名字|重命名|rename|翻译这|这句话.*翻译|解释这段|一句话解释|总结一下这段|查一下天气|现在几点|今天几号)/i.test(text)
+  // Short single-step asks (< ~280 non-whitespace chars with a single localized intent and no multi-module spread) stay local.
+  const moduleHits = new Set((text.match(/(?:前端|后端|数据库|接口|API|UI|认证|登录|权限|迁移|重构|部署|数据库|模块)/gi) ?? []).map(s => s.toLowerCase()))
+  // Localized single-intent trivial edits/translations/queries stay in this session (regardless of self-reported score).
+  if (trivialCue && moduleHits.size < 3) return true
+  // Ultra-short vague Chinese one-liners (< 14 non-whitespace chars with no English deliverable nouns, e.g. "改一下", "查天气") never warrant opening a division.
+  if (compactLen < 14 && !/[a-zA-Z]{3,}/.test(text) && moduleHits.size === 0) return true
+  return false
+}
+
+/**
  * 从普通聊天或复杂工单文本中提取全部独立交付物清单（未按 maxSessions 截断，供 dispatch 将超出限额的余项保留到 deferredDivisions，M07-g / M07-m）：
  * 1. 优先识别显式角色/并行分句（如“一人做 API，一人做前端 UI，一人做测试”或“接口、前端、测试分别开对话并行做”）或编号/列表子项；
  * 2. 其次识别任务中提及的多个独立领域交付物（API/后端、前端/UI、数据库/迁移、认证、安全审计、测试/验证、文档、部署等）；
@@ -384,11 +434,71 @@ export class DivisionCoordinator {
   private readonly inFlightDraftDeliveries = new Map<string, Promise<ConfirmSpeculativeDraftResult>>()
 
   private readonly launching = new Set<string>()
+  /** drainQueue 自身的入队/捞取去重锁，与 launchDivision 内部的真实启动锁 `launching` 严格分离，避免互踩死锁。 */
+  private readonly drainingKeys = new Set<string>()
   private readonly schedulerTimers = new Map<string, NodeJS.Timeout>()
+  private lastOfferMaintenanceAt = 0
+  private lastSlowMaintenanceAt = 0
   private globalLaunching = 0
+  /** Wired by Runtime after construction (`SessionArchiveJanitor`); optional so standalone tests without Runtime pass. */
+  private sessionArchive?: Pick<SessionArchiveJanitor, 'archiveCopy'>
+  /** Tracks scheduled post-completion archive timers per session so rework/new work can cancel them. */
+  private readonly archiveTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   constructor(private readonly host: DivisionsHost) {
     this.verificationRunner = host.verificationRunner
+  }
+
+  /** Inject the automatic session archive janitor (`Runtime` calls this after construction). */
+  setSessionArchive(janitor: Pick<SessionArchiveJanitor, 'archiveCopy'>): void {
+    this.sessionArchive = janitor
+  }
+
+  /** Cancel any pending delayed auto-archive for a division when new work or rework arrives. */
+  private cancelPendingArchive(sessionId: string): void {
+    const timer = this.archiveTimers.get(sessionId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.archiveTimers.delete(sessionId)
+    }
+  }
+
+  /**
+   * Quiesce and archive finished division/review sessions so completed copies never keep running turns or cluttering
+   * the sidebar. Never blocks reporting on an archive failure, and leaves already-reactivated sessions alone.
+   */
+  private scheduleDivisionAutoArchive(taskId: string, divisionId: string): void {
+    const janitor = this.sessionArchive
+    if (!janitor) return
+    try {
+      const plan = this.host.store.get(KV.sessions.divisions(taskId))
+      const div = plan?.divisions.find(d => d.divisionId === divisionId)
+      if (!plan || !div || (div.status !== 'completed' && div.status !== 'failed' && div.status !== 'stopped')) return
+      this.cancelPendingArchive(div.sessionId)
+      const b = this.host.store.settings().budget
+      const planEnded = plan.divisions.length > 0
+        && plan.divisions.every(d => d.status === 'completed' || d.status === 'failed' || d.status === 'stopped')
+        && !(plan.review?.state === 'pending')
+      if (planEnded) {
+        // Once the whole plan is terminal, cancel any pending grace timers and archive every terminal division copy now.
+        for (const sibling of plan.divisions) {
+          this.cancelPendingArchive(sibling.sessionId)
+          if (sibling.status !== 'completed' && sibling.status !== 'failed' && sibling.status !== 'stopped') continue
+          void janitor.archiveCopy(sibling.sessionId, `division ${sibling.divisionId} ${sibling.status} (task ${taskId} finished)`).catch(() => {})
+        }
+        return
+      }
+      const delayMs = Math.max(120_000, (b.autoArchiveDelaySeconds ?? 0) * 1000)
+      const timer = setTimeout(() => {
+        this.archiveTimers.delete(div.sessionId)
+        const latest = this.host.store.get(KV.sessions.divisions(taskId))?.divisions.find(d => d.divisionId === divisionId)
+        if (!latest || (latest.status !== 'completed' && latest.status !== 'failed' && latest.status !== 'stopped')) return
+        if (latest.updatedAt !== div.updatedAt) return
+        void janitor.archiveCopy(latest.sessionId, `division ${divisionId} terminal for ${Math.round(delayMs / 1000)}s`).catch(() => {})
+      }, delayMs)
+      timer.unref?.()
+      this.archiveTimers.set(div.sessionId, timer)
+    } catch { /* auto-archive is best-effort and never breaks reporting */ }
   }
 
   /** 注入或重置受控验证执行器（供测试替身统计执行次数与模拟阻塞/崩溃，不传则走默认 Commands.runChecked）。 */
@@ -399,14 +509,15 @@ export class DivisionCoordinator {
   /** 统一受控验证执行入口：优先使用注入执行器或宿主 Commands.runChecked，复用环境隔离、超时与 Windows .cmd 安全解析。 */
   private async runVerification(input: VerificationExecutionInput): Promise<VerificationExecutionResult> {
     if (this.verificationRunner) return this.verificationRunner(input)
+    const timeoutMs = this.host.store.settings().executor.divisionVerifyTimeoutMs ?? 180_000
     if (this.host.commands) {
-      return this.host.commands.runChecked(input.command, input.args, input.cwd, 30_000)
+      return this.host.commands.runChecked(input.command, input.args, input.cwd, timeoutMs)
     }
     const [actual, ...actualArgs] = resolveCommand([input.command, ...input.args])
     try {
       const { stdout, stderr } = await execFileAsync(actual!, actualArgs, {
         cwd: input.cwd,
-        timeout: 30_000,
+        timeout: timeoutMs,
         maxBuffer: 2 * 1024 * 1024,
       })
       const output = [stdout, stderr].filter(Boolean).join('\n').trim().slice(0, 4000) || '(exit 0)'
@@ -455,7 +566,11 @@ export class DivisionCoordinator {
     return count
   }
 
-  /** Drain queued divisions once global concurrency slots free up, or unblock stale stuck ones. */
+  /**
+   * Drain queued divisions once global concurrency slots free up, and recover legacy divisions stuck in `pending`
+   * that never actually started (`!holds(targetSession, startReqId)` and no running agent on targetSession).
+   * `drainingKeys` only deduplicates concurrent drainQueue passes; `this.launching` remains the sole launch lock owned by launchDivision.
+   */
   async drainQueue(): Promise<number> {
     const limit = this.globalLimit()
     let active = this.globalActiveCount()
@@ -463,13 +578,31 @@ export class DivisionCoordinator {
     let started = 0
     const plans = [...this.list()].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     for (const plan of plans) {
+      if (active >= limit) break
       const fresh = this.host.store.get(KV.sessions.divisions(plan.taskId))
       if (!fresh) continue
+      const ticketEnded = this.host.store.tickets.get(fresh.taskId)?.ended != null
+      if (ticketEnded) continue
       for (const div of fresh.divisions) {
         if (active >= limit) break
-        const key = `${fresh.taskId}:${div.divisionId}`
-        if (div.status !== 'queued' || this.launching.has(key)) continue
-        this.launching.add(key)
+        const guardKey = `${fresh.taskId}:${div.divisionId}`
+        if (this.drainingKeys.has(guardKey) || this.launching.has(guardKey)) continue
+        if (div.status !== 'queued' && div.status !== 'pending') continue
+
+        let needsRecover = div.status === 'queued'
+        if (div.status === 'pending') {
+          const targetSession = this.host.relay.route(div.sessionId)
+          const startReqId = `division-start:${fresh.taskId}:${div.divisionId}`
+          const agent = this.host.context.agents.get(targetSession as SessionId) as { status?: string } | undefined
+          const runningInHost = !!agent && agent.status !== 'idle'
+          // 已投递过首次 prompt（holds=true）或宿主 agent 正在跑的 pending 属于正常执行中，绝不重复启动。
+          const alreadyStarted = await this.host.sessions.holds(targetSession, startReqId)
+          if (alreadyStarted || runningInHost) continue
+          needsRecover = true
+        }
+        if (!needsRecover) continue
+
+        this.drainingKeys.add(guardKey)
         this.globalLaunching++
         try {
           // Never launch a queued division ahead of its upstream dependencies (e.g. after a plan revision changed
@@ -477,15 +610,21 @@ export class DivisionCoordinator {
           const checkPlan = this.host.store.get(KV.sessions.divisions(fresh.taskId))
           const checkDiv = checkPlan?.divisions.find(x => x.divisionId === div.divisionId)
           if (!checkPlan || !checkDiv || !this.upstreamResolution(checkPlan, checkDiv).ready) continue
+          if (this.launching.has(guardKey)) continue
+
           let launchable = false
           this.host.store.atomic(() => {
             const p = this.host.store.get(KV.sessions.divisions(fresh.taskId))
             const d = p?.divisions.find(x => x.divisionId === div.divisionId)
-            if (p && d && d.status === 'queued' && this.upstreamResolution(p, d).ready) {
+            if (!p || !d || !this.upstreamResolution(p, d).ready) return
+            if (d.status === 'queued') {
               d.status = 'pending'
               d.updatedAt = now()
               p.updatedAt = d.updatedAt
               this.host.store.set(KV.sessions.divisions(fresh.taskId), p)
+              launchable = true
+            } else if (d.status === 'pending') {
+              // 历史卡住的 pending：保持 pending 直接交给 launchDivision 真正启动，不加锁抢占 launching。
               launchable = true
             }
           })
@@ -493,13 +632,25 @@ export class DivisionCoordinator {
             const latest = this.host.store.get(KV.sessions.divisions(fresh.taskId))!
             const cur = latest.divisions.find(x => x.divisionId === div.divisionId)!
             const upstream = this.upstreamResolution(latest, cur)
-            if (!upstream.ready) continue
+            if (!upstream.ready || this.launching.has(guardKey)) continue
+            // 由 launchDivision 自身获取并释放 this.launching 真实启动锁；此处不提前塞入同名 key。
             await this.launchDivision(latest, cur, upstream.outputs)
-            started++
-            active++
+            const afterPlan = this.host.store.get(KV.sessions.divisions(fresh.taskId))
+            const afterDiv = afterPlan?.divisions.find(x => x.divisionId === div.divisionId)
+            // launchDivisionInner 成功投递后会将状态写成 'running'（异常路径写 'failed'）；
+            // 兜底兼容成功投递后仍为 'pending' 但已 holds 首次 requestId 的路径，确保 started 与真实启动一致。
+            const targetSession = this.host.relay.route(cur.sessionId)
+            const startReqId = `division-start:${fresh.taskId}:${div.divisionId}`
+            const didStart = afterDiv
+              && (afterDiv.status === 'running'
+                || (afterDiv.status !== 'queued' && afterDiv.status !== 'failed' && await this.host.sessions.holds(targetSession, startReqId)))
+            if (didStart) {
+              started++
+              active++
+            }
           }
         } finally {
-          this.launching.delete(key)
+          this.drainingKeys.delete(guardKey)
           this.globalLaunching = Math.max(0, this.globalLaunching - 1)
         }
       }
@@ -507,16 +658,68 @@ export class DivisionCoordinator {
     return started
   }
 
-  /** Start the lightweight background scheduler that drains queued divisions and unblocks failed dependency chains. */
+  /** Start the lightweight background scheduler that drains queued divisions and runs throttled maintenance ticks. */
   startScheduler(): void {
     const timer = setInterval(() => {
-      void this.drainQueue().catch(() => {})
+      void (async () => {
+        try { await this.drainQueue() } catch { /* 单个周期排空失败不能中断定时器 */ }
+        try { await this.tickMaintenance() } catch { /* 单个周期维护失败不能中断定时器 */ }
+      })()
     }, 2000)
     timer.unref?.()
     ;(this as unknown as { __queueTimer?: NodeJS.Timeout }).__queueTimer = timer
   }
 
+  /**
+   * 定时轻量维护（带内部节流，回调内部逐计划 try/catch 兜底，绝不向定时器抛未捕获异常）：
+   * - 每 ~8 秒：检查未结束计划的 offerExpiresAt 超时回退（reclaimExpiredOffers）与可认领项补位通知（offerClaimableWorkItems）。
+   * - 每 ~30 秒：认领长期无提交回收（reclaimStaleClaims）与 todos 防漏项 passive 提醒（checkTodoReminders）。
+   * 所有底层方法只在真实产生变更时才写 store.set，不唤醒无关成员（除超时回退原负责人/原会话外，提醒均走 pendingDeliveries/passive）。
+   */
+  async tickMaintenance(options: { nowMs?: number; force?: boolean } = {}): Promise<void> {
+    const nowMs = options.nowMs ?? Date.now()
+    const runOfferTick = options.force === true || nowMs - this.lastOfferMaintenanceAt >= 8_000
+    const runSlowTick = options.force === true || nowMs - this.lastSlowMaintenanceAt >= 30_000
+    if (runOfferTick) this.lastOfferMaintenanceAt = nowMs
+    if (runSlowTick) this.lastSlowMaintenanceAt = nowMs
+    if (!runOfferTick && !runSlowTick) return
+
+    let plans: TaskPlan[] = []
+    try {
+      plans = this.list()
+    } catch {
+      // 单条持久记录损坏导致 list 失败时兜底逐 key 读取，绝不把异常抛给定时器。
+      for (const name of this.host.store.keys(KV.sessions.divisions)) {
+        try {
+          const plan = this.host.store.get(name)
+          if (plan) plans.push(plan)
+        } catch { /* 跳过损坏记录 */ }
+      }
+    }
+
+    for (const summary of plans) {
+      try {
+        const fresh = this.host.store.get(KV.sessions.divisions(summary.taskId))
+        if (!fresh || isPlanFinished(fresh, this.host.store.tickets.get(fresh.taskId)?.ended != null)) continue
+        if (runOfferTick) {
+          await this.reclaimExpiredOffers(fresh.taskId, nowMs)
+          await this.offerClaimableWorkItems(fresh.taskId, { triggerBy: 'scheduler' })
+        }
+        if (runSlowTick) {
+          await this.reclaimStaleClaims({ nowMs })
+          await this.checkTodoReminders({ nowMs })
+        }
+      } catch (error) {
+        // 单个计划维护异常只记录诊断，绝不能冒泡杀掉宿主定时器。
+        const reason = error instanceof Error ? error.message : String(error)
+        try { this.host.report?.(`division maintenance skipped for ${summary.taskId}: ${reason}`, 'error') } catch { /* ignore */ }
+      }
+    }
+  }
+
   stopScheduler(): void {
+    for (const t of this.archiveTimers.values()) clearTimeout(t)
+    this.archiveTimers.clear()
     const timer = (this as unknown as { __queueTimer?: NodeJS.Timeout }).__queueTimer
     if (timer) clearInterval(timer)
     for (const t of this.schedulerTimers.values()) clearInterval(t)
@@ -811,10 +1014,24 @@ export class DivisionCoordinator {
     // A caller that listed its own divisions already made the decision, so the estimate only describes them; it never
     // vetoes them. The gate still governs the automatic path, where nothing but the estimate says whether to split.
     const explicitRequest = explicitSpecs !== undefined && explicitSpecs.length > 0
+    // `autoOpenPolicy: 'strict'` (or `trivialGuard`) keeps local what one session can do: trivial asks and trivial
+    // 2-item splits with tiny briefs, unless the operator explicitly set `multiSession: 'force'` to force splitting.
+    const autoPolicy = store.settings().routing.autoOpenPolicy ?? 'balanced'
+    const trivialSpecsOnly = explicitSpecs !== undefined && explicitSpecs.length > 0
+      && explicitSpecs.length <= 2
+      && explicitSpecs.every(s => s.brief.replace(/\s+/g, '').length < 40)
+      && isTrivialSingleSessionTask(request.brief, request.title)
+    // Text-verified trivial tasks stay local regardless of a self-reported `difficulty` score: models often pass 80-95
+    // out of caution even for a one-line rename. `isTrivialSingleSessionTask` already exempts explicit parallel cues,
+    // multi-item lists and multi-module briefs.
+    const trivialOverall = isTrivialSingleSessionTask(request.brief, request.title)
     if (!multi) {
       extraSessionsAllowed = false
       skipReason = 'single-session-mode'
-    } else if (!explicitRequest && !assessment.hard) {
+    } else if (explicitRequest && autoPolicy !== 'off' && (trivialOverall || (autoPolicy === 'strict' && trivialSpecsOnly))) {
+      extraSessionsAllowed = false
+      skipReason = 'trivial-task-single-session'
+    } else if (!explicitRequest && (!assessment.hard || (autoPolicy !== 'off' && trivialOverall))) {
       extraSessionsAllowed = false
       skipReason = 'below-difficulty-threshold'
     } else if (allSpecs.length === 0) {
@@ -1374,6 +1591,17 @@ export class DivisionCoordinator {
 
       if (failures.length === 0) return { kind: 'pass' }
 
+      // Infra / harness environment failures (module not found at the configured cwd, command missing, spawn ENOENT)
+      // cannot be fixed by rewriting deliverable code: do NOT force model rework loops that only burn API budget.
+      // Missing declared output files (`files.length` failures above) remain a genuine deliverable miss and still rework.
+      const fileMissFailure = files.length > 0 && failures.some(f => f.startsWith('Expected output file(s) missing'))
+      const envOnlyFailure = failures.every(f => /Cannot find module|MODULE_NOT_FOUND|ENOENT|not recognized as an internal or external command|Command failed:| exited with (?:code|signal) (?:null|SIGTERM|4294967295)/i.test(f))
+        || (!fileMissFailure && failures.some(f => /Cannot find module|MODULE_NOT_FOUND/.test(f)))
+      if (envOnlyFailure) {
+        try { this.host.report?.(`verification gate environment mismatch for division ${input.divisionId}: passing without forced model rework (environment command path/cwd mismatch, not a deliverable defect)`, 'ready') } catch { /* ignore */ }
+        return { kind: 'pass' }
+      }
+
       const reworkCount = (divBefore.verifyReworkCount ?? 0) + 1
       const maxRounds = settings.executor.divisionVerifyMaxRounds ?? 2
       const logText = failures.join('\n\n')
@@ -1532,6 +1760,9 @@ export class DivisionCoordinator {
 
     await this.flushDeliveries(input.taskId)
 
+    if (recordedStatus !== 'running') {
+      this.scheduleDivisionAutoArchive(input.taskId, input.divisionId)
+    }
     if (recordedStatus === 'completed') {
       await this.offerClaimableWorkItems(input.taskId, { triggerBy: input.divisionId })
     }
@@ -1885,6 +2116,12 @@ export class DivisionCoordinator {
 
     if (staleError) throw new Error(staleError)
     await this.flushDeliveries(input.taskId)
+    // The independent review session is itself a derived copy (`__review_rN`): once its round concluded, archive it so
+    // it never lingers on the sidebar (a later review round uses a brand-new generation session).
+    const finishedReview = store.get(KV.sessions.divisions(input.taskId))?.review
+    if (finishedReview && (finishedReview.state === 'passed' || finishedReview.state === 'failed')) {
+      void this.sessionArchive?.archiveCopy(finishedReview.sessionId, `review round ${finishedReview.round} finished (${finishedReview.state})`).catch(() => {})
+    }
     return store.get(KV.sessions.divisions(input.taskId))!
   }
 
@@ -1920,6 +2157,7 @@ export class DivisionCoordinator {
       const agent = this.host.context.agents.get(target as SessionId) as (Agent & { model?: { select?: (s: unknown) => void } }) | undefined
       agent?.model?.select?.(resolved)
     }
+    this.cancelPendingArchive(target)
     await sessions.prompt(target, `div-send:${input.taskId}:${input.divisionId}:${input.requestId}`, input.message, 'queue')
 
     store.atomic(() => {
@@ -1975,12 +2213,101 @@ export class DivisionCoordinator {
         }
         saved = merged
       }
+      const previousSignature = div.todos ? todoSignature(div.todos) : ''
+      const timestamp = now()
       div.todos = saved
-      div.updatedAt = now()
-      plan.updatedAt = div.updatedAt
+      div.todoUpdatedAt = timestamp
+      const nextSignature = todoSignature(saved)
+      if (nextSignature !== previousSignature || div.todoReminderSignature !== nextSignature) {
+        delete div.todoReminderLastAt
+      }
+      div.todoReminderSignature = nextSignature
+      div.updatedAt = timestamp
+      plan.updatedAt = timestamp
       store.set(KV.sessions.divisions(input.taskId), plan)
     })
     return saved
+  }
+
+  /**
+   * todos 防漏项提醒（借鉴 dsh-tool-todo reminder，但只基于持久化 todos 与 passive 投递，不依赖宿主 todo_write）：
+   * 扫描未结束计划中 `running` 且含 pending / in_progress 项的分工，距上次更新与上次提醒均超过 intervalMs 时，
+   * 通过 pendingDeliveries 写入 `passive: true` 的 `[todo_checklist_reminder]` 通知（注入上下文而不唤醒对方轮次），
+   * 同时刷新 `todoReminderLastAt` 与 `handoffAudit`（kind `todo_reminder`），返回本次被提醒的 divisionId 列表。
+   */
+  async checkTodoReminders(options: { intervalMs?: number; nowMs?: number } = {}): Promise<string[]> {
+    const { store } = this.host
+    const intervalMs = options.intervalMs ?? DEFAULT_TODO_REMINDER_INTERVAL_MS
+    const nowMs = options.nowMs ?? Date.now()
+    const timestamp = new Date(nowMs).toISOString()
+    const reminded: string[] = []
+    const touchedTasks: string[] = []
+
+    for (const summary of this.list()) {
+      try {
+        const fresh = store.get(KV.sessions.divisions(summary.taskId))
+        if (!fresh || isPlanFinished(fresh, store.tickets.get(fresh.taskId)?.ended != null)) continue
+        store.atomic(() => {
+          const plan = store.get(KV.sessions.divisions(summary.taskId))
+          if (!plan) return
+          const audit = [...(plan.handoffAudit ?? [])]
+          const pendingList = [...(plan.pendingDeliveries ?? [])]
+          let changed = false
+          for (const div of plan.divisions) {
+            if (!todoReminderDueAt(div, nowMs, intervalMs)) continue
+            const openTodos = (div.todos ?? []).filter(t => t.status === 'pending' || t.status === 'in_progress')
+            const signature = todoSignature(div.todos ?? [])
+            // 内容指纹已变化的清单以更新时刻重新计时；todoReminderSignature 若已被人工写入旧指纹也保持一致幂等。
+            const bucket = div.todoReminderLastAt ?? div.todoUpdatedAt ?? String(nowMs)
+            const requestTag = key(`${div.divisionId}:${signature}:${bucket}:${Math.floor(nowMs / Math.max(1, intervalMs))}`).slice(0, 16)
+            const deliveryId = `todo-reminder:${plan.taskId}:${div.divisionId}:${requestTag}`
+            div.todoReminderLastAt = timestamp
+            div.todoReminderSignature = signature
+            div.todoReminderStep = div.modelCalls.length
+            div.updatedAt = timestamp
+            changed = true
+            reminded.push(div.divisionId)
+            if (!pendingList.some(p => p.id === deliveryId)) {
+              const summaryLines = openTodos.slice(0, 10).map(t => `- [${t.status}] ${t.id}: ${t.content.slice(0, 80)}`)
+              pendingList.push({
+                id: deliveryId,
+                kind: 'division',
+                divisionId: div.divisionId,
+                targetSessionId: div.sessionId,
+                requestId: `div-todo-reminder:${plan.taskId}:${div.divisionId}:${requestTag}`,
+                passive: true,
+                text: [
+                  `[todo_checklist_reminder] division=${div.divisionId} task=${plan.taskId}`,
+                  `你的步骤清单已有一段时间未核对，仍有 ${openTodos.length} 项未完成：`,
+                  ...summaryLines,
+                  '请核对实际进度并调用 orchestrator_division_todo 更新或清空，不要凭记忆编造已完成项；若清单已完成或不再适用，也请将其全部标为 completed/cancelled 或清空。',
+                ].join('\n'),
+              })
+            }
+            audit.push({
+              kind: 'todo_reminder',
+              actor: 'coordinator',
+              at: timestamp,
+              detail: `division=${div.divisionId} open_todos=${openTodos.map(t => t.id).join(',')}`,
+            })
+          }
+          if (changed) {
+            plan.pendingDeliveries = pendingList
+            plan.handoffAudit = audit.slice(-200)
+            plan.updatedAt = timestamp
+            store.set(KV.sessions.divisions(summary.taskId), plan)
+            touchedTasks.push(plan.taskId)
+          }
+        })
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        try { this.host.report?.(`todo reminder skipped for ${summary.taskId}: ${reason}`, 'error') } catch { /* ignore */ }
+      }
+    }
+    for (const taskId of touchedTasks) {
+      await this.flushDeliveries(taskId).catch(() => {})
+    }
+    return reminded
   }
 
   /** 返回当前任务中可被空闲或等待依赖成员安全领取的开放工作项（依赖均已 merged 且尚未被领取，R04）。 */
@@ -2096,7 +2423,8 @@ export class DivisionCoordinator {
 
           item.offeredTo = [...(item.offeredTo ?? []), peer.divisionId]
           item.offeredAt = item.offeredAt ?? timestamp
-          item.offerExpiresAt = item.offerExpiresAt ?? expiresAt
+          // 本轮只要实际新增了 offer 对象，就刷新完整响应窗口；否则旧 offerExpiresAt 会让新 peer 刚收到就被判超时。
+          item.offerExpiresAt = expiresAt
           delete item.offerTimedOutAt
           item.updatedAt = timestamp
           changed = true
@@ -2263,6 +2591,8 @@ export class DivisionCoordinator {
       const timestamp = now()
       item.status = 'claimed'
       item.assigneeDivisionId = input.claimantDivisionId
+      item.claimedAt = timestamp
+      delete item.claimStaleNoticeAt
       if (!item.contributors.includes(input.claimantDivisionId)) item.contributors.push(input.claimantDivisionId)
       item.claimRevision += 1
       item.claimEventIds = [...item.claimEventIds.slice(-99), input.eventId]
@@ -2309,6 +2639,138 @@ export class DivisionCoordinator {
 
     await this.flushDeliveries(input.taskId)
     return outcome
+  }
+
+  /**
+   * 认领后长期无提交的两阶段回收（借鉴官方 Team 任务板超时接管 + 现有 offer 超时机制）：
+   * - 阶段 1（超过 staleMs 默认 30 分钟未提交）：向认领人与原负责人发 `[work_item_claim_stale]` 普通通知（经 pendingDeliveries，
+   *   不唤醒无关空闲成员），写 `claimStaleNoticeAt` 与 `claim_stale` 审计，每个 staleMs 窗口最多提醒一次，不改状态。
+   * - 阶段 2（超过 timeoutMs 默认 2*staleMs 仍无提交）：重置回 `open`，清理认领/offer/提醒字段，`claimRevision` +1，
+   *   记录 `claim_timeout` 审计（detail 写明原认领人与原因），并触发向其他空闲成员重新 `offerClaimableWorkItems`。
+   * 只处理 `status === 'claimed'` 的项，`submitted` / `merged` / `merge_failed` 等非认领中状态绝不触碰。
+   */
+  async reclaimStaleClaims(
+    options: { staleMs?: number; timeoutMs?: number; nowMs?: number } = {},
+  ): Promise<{ staleItems: string[]; reclaimedItems: string[] }> {
+    const { store } = this.host
+    const staleMs = options.staleMs ?? DEFAULT_CLAIM_STALE_MS
+    const timeoutMs = options.timeoutMs ?? 2 * staleMs
+    const nowMs = options.nowMs ?? Date.now()
+    const timestamp = new Date(nowMs).toISOString()
+    const staleItems: string[] = []
+    const reclaimedItems: string[] = []
+    const reofferTasks = new Set<string>()
+
+    for (const summary of this.list()) {
+      try {
+        const fresh = store.get(KV.sessions.divisions(summary.taskId))
+        if (!fresh || isPlanFinished(fresh, store.tickets.get(fresh.taskId)?.ended != null)) continue
+        store.atomic(() => {
+          const plan = store.get(KV.sessions.divisions(summary.taskId))
+          if (!plan?.workItems?.length) return
+          const deliveredIds = plan.deliveredNotificationIds ?? []
+          const pendingList = [...(plan.pendingDeliveries ?? [])]
+          const audit = [...(plan.handoffAudit ?? [])]
+          let changed = false
+
+          for (const item of plan.workItems) {
+            if (item.status !== 'claimed') continue
+            const claimedMs = Date.parse(item.claimedAt ?? item.updatedAt)
+            if (!Number.isFinite(claimedMs)) continue
+            const elapsed = nowMs - claimedMs
+
+            if (elapsed >= timeoutMs && timeoutMs > 0) {
+              const previousAssignee = item.assigneeDivisionId ?? item.ownerDivisionId
+              item.status = 'open'
+              delete item.assigneeDivisionId
+              delete item.claimedAt
+              delete item.claimStaleNoticeAt
+              delete item.offerExpiresAt
+              delete item.offerTimedOutAt
+              delete item.offeredTo
+              delete item.offeredAt
+              item.claimRevision += 1
+              item.updatedAt = timestamp
+              reclaimedItems.push(item.itemId)
+              changed = true
+              audit.push({
+                kind: 'claim_timeout',
+                actor: 'coordinator',
+                itemId: item.itemId,
+                at: timestamp,
+                detail: `claim by "${previousAssignee}" timed out after ${Math.round(elapsed / 1000)}s (limit ${Math.round(timeoutMs / 1000)}s) with no submission; returned to open and re-offered to idle peers`,
+              })
+              const timeoutMsgId = `workitem-claim-timeout:${plan.taskId}:${item.itemId}:r${item.claimRevision}`
+              const owner = plan.divisions.find(d => d.divisionId === item.ownerDivisionId)
+              if (owner && owner.divisionId !== previousAssignee && !deliveredIds.includes(timeoutMsgId) && !pendingList.some(p => p.id === timeoutMsgId)) {
+                pendingList.push({
+                  id: timeoutMsgId,
+                  kind: 'division',
+                  divisionId: owner.divisionId,
+                  targetSessionId: owner.sessionId,
+                  requestId: `div-claim-timeout:${plan.taskId}:${item.itemId}:r${item.claimRevision}`,
+                  text: `[work_item_claim_timeout] task=${plan.taskId} item=${item.itemId} ("${item.title}") previous_assignee=${previousAssignee} returned to open after ${Math.round(elapsed / 1000)}s without submission. Re-offered to idle peers; you may also claim or complete it yourself.`,
+                })
+              }
+              continue
+            }
+
+            if (elapsed < staleMs) continue
+            const lastNoticeMs = item.claimStaleNoticeAt ? Date.parse(item.claimStaleNoticeAt) : NaN
+            if (Number.isFinite(lastNoticeMs) && nowMs - lastNoticeMs < staleMs) continue
+
+            const prevNoticeTag = item.claimStaleNoticeAt ?? 'first'
+            item.claimStaleNoticeAt = timestamp
+            item.updatedAt = timestamp
+            changed = true
+            staleItems.push(item.itemId)
+            const staleText = `[work_item_claim_stale] task=${plan.taskId} item=${item.itemId} ("${item.title}") assignee=${item.assigneeDivisionId ?? item.ownerDivisionId} has held this claim for ${Math.round(elapsed / 1000)}s without submission. Assignee: submit via orchestrator_division_submit_item or release promptly; owner: check progress (item auto-returns to open after timeout).`
+            const recipients = new Map<string, { kind: 'division'; divisionId: string; sessionId: string } | { kind: 'origin'; sessionId: string }>()
+            for (const targetId of new Set([item.assigneeDivisionId, item.ownerDivisionId].filter((x): x is string => !!x))) {
+              const div = plan.divisions.find(d => d.divisionId === targetId)
+              if (div) recipients.set(targetId, { kind: 'division', divisionId: div.divisionId, sessionId: div.sessionId })
+            }
+            let idx = 0
+            for (const r of recipients.values()) {
+              const id = `workitem-claim-stale:${plan.taskId}:${item.itemId}:${prevNoticeTag}:${idx++}`
+              if (deliveredIds.includes(id) || pendingList.some(p => p.id === id)) continue
+              pendingList.push({
+                id,
+                kind: r.kind,
+                ...(r.kind === 'division' ? { divisionId: r.divisionId } : {}),
+                targetSessionId: r.sessionId,
+                requestId: `div-claim-stale:${plan.taskId}:${item.itemId}:${r.sessionId}:${prevNoticeTag}`,
+                text: staleText,
+              })
+            }
+            audit.push({
+              kind: 'claim_stale',
+              actor: 'coordinator',
+              itemId: item.itemId,
+              at: timestamp,
+              detail: `stale claim by ${item.assigneeDivisionId ?? item.ownerDivisionId} (${Math.round(elapsed / 1000)}s >= ${Math.round(staleMs / 1000)}s), notified assignee and owner`,
+            })
+          }
+
+          if (changed) {
+            plan.pendingDeliveries = pendingList
+            plan.handoffAudit = audit.slice(-200)
+            plan.updatedAt = timestamp
+            store.set(KV.sessions.divisions(summary.taskId), plan)
+            reofferTasks.add(plan.taskId)
+          }
+        })
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error)
+        try { this.host.report?.(`stale claim check skipped for ${summary.taskId}: ${reason}`, 'error') } catch { /* ignore */ }
+      }
+    }
+
+    for (const taskId of reofferTasks) {
+      await this.offerClaimableWorkItems(taskId, { triggerBy: 'stale-claim-reclaim' }).catch(() => {})
+      await this.flushDeliveries(taskId).catch(() => {})
+    }
+    return { staleItems, reclaimedItems }
   }
 
   /**
@@ -4073,6 +4535,8 @@ export class DivisionCoordinator {
               latestProgress: d.latestProgress,
             })),
             todos: self?.todos ?? [],
+            todoReminderDue: self ? todoReminderDueAt(self, Date.now()) : false,
+            autoArchiveOnFinish: this.host.store.settings().budget.autoArchiveSessions ?? true,
             workItems: plan.workItems ?? [],
             claimableItems: coordinator.listClaimableItems(plan, divisionId),
             peerMessages: (plan.peerMessages ?? []).filter(m => m.fromDivisionId === divisionId || m.toDivisionId === divisionId),

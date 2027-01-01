@@ -17,6 +17,7 @@ import { executionRoot, type Variable } from '../app/execution-environment.ts'
 import type { Sessions } from '../app/sessions.ts'
 import { WorktreeNameSchema } from '../app/assessment.ts'
 import { resultRelay } from '../app/notices.ts'
+import { wasTurnInterrupted } from '../app/auto-resume.ts'
 import { configuredSlotEntries, isHard, multiSession } from '../app/routing.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { cancelled, collectJob, killJobs, runningJobs, stopBackground, stopSubagents, until, untilQuiet } from './background.ts'
@@ -801,8 +802,18 @@ export class DshExecutor implements Executor {
       const running = runningAssignment(ticket), latest = latestAssignment(ticket)
       if (running) {
         // A restart within this process left DSH's Sessions, jobs and subagents running: they stop first. The inbox keeps an
-        // Input that was handed over but not yet taken.
-        this.host.context.agents.get(sessionOf(this.host.store, ticket.id) as SessionId)?.cancel({ kind: 'user' }, { keepInbox: true })
+        // Input that was handed over but not yet taken. A settled worker whose latest turn already ended normally and is
+        // idle is not cancelled; `assignmentInterrupted` still flushes any undelivered inputs on its own logic.
+        const sessionId = sessionOf(this.host.store, ticket.id)
+        const agent = this.host.context.agents.get(sessionId as SessionId)
+        const report = running.report
+        const busy = !!running.deliveredAt && !!report && running.deliveredAt >= report.at
+        const reportSettled = !!report && ['waiting', 'ready', 'blocked', 'failed'].includes(report.state) && !busy
+        const turnOpen = agent ? wasTurnInterrupted(agent.session).interrupted : true
+        const idle = !agent || agent.status === 'idle'
+        if (!reportSettled || turnOpen || !idle) {
+          agent?.cancel({ kind: 'user' }, { keepInbox: true })
+        }
         this.stopWork(ticket.id, 'dsh-superagent restarted', true)
         this.host.engine.assignmentInterrupted(ticket.id, running.id)
       }

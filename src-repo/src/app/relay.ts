@@ -22,6 +22,7 @@
  * 5. Input a person puts into the old Session after the switch is forwarded to the new one rather than dropped.
  */
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionArchiveJanitor } from './session-archive.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Context } from '@deepseek-ai/cordis'
 import { KV, type Relay } from '../kv.ts'
@@ -96,8 +97,15 @@ export class SessionRelay {
    * rebuilt from durable records at startup (`restoreRoutes`), so a restart does not reopen the hole.
    */
   private readonly routes = new Map<string, string>()
+  /** Wired by Runtime: archives superseded worker/division generations once a handover commits. */
+  private sessionArchive?: Pick<SessionArchiveJanitor, 'archiveCopy' | 'sweepStartup'>
 
   constructor(private readonly host: RelayHost) {}
+
+  /** Inject the session archive janitor (`Runtime` calls this after construction). */
+  setSessionArchive(janitor: Pick<SessionArchiveJanitor, 'archiveCopy' | 'sweepStartup'>): void {
+    this.sessionArchive = janitor
+  }
 
   /**
    * Where input typed into `sessionId` currently belongs, or the session itself when it has not been moved away from.
@@ -300,6 +308,15 @@ export class SessionRelay {
         this.host.report(`relay for ${ticketId} could not be resumed: ${describe(error)}`, 'error')
       })
     }
+    // Archive any worker generations that already handed over to a newer session and are still visible.
+    for (const name of store.keys(KV.sessions.relay)) {
+      const ticketId = name.slice(KV.sessions.relay.prefix.length)
+      const record = store.get(KV.sessions.relay(ticketId))
+      if (!record || record.stage !== 'committed') continue
+      for (const prev of record.previous ?? []) {
+        if (prev && prev !== record.current) void this.sessionArchive?.archiveCopy(prev, `superseded worker generation of ${ticketId}`).catch(() => {})
+      }
+    }
     const masterPending = store.get(KV.runtime.masterActivation)
     if (masterPending) {
       await this.serialize('master', async () => {
@@ -419,6 +436,11 @@ export class SessionRelay {
         // until `pendingActivation` is cleared.
         await this.activate(ticketId, target, generation)
         this.forward(record.current, target)
+        // The superseded worker generation never runs again: stop its background jobs and archive it from the sidebar.
+        // `isArchivableCopy` only matches superseded worker copies and never touches a person's own initial chat.
+        if (record.current !== target) {
+          void this.sessionArchive?.archiveCopy(record.current, `worker relayed to ${target} (context handover)`).catch(() => {})
+        }
         return { moved: target }
       }
       return { moved: record.current }
@@ -854,6 +876,8 @@ export class SessionRelay {
         this.host.report(`division ${divisionId} (${fromSession}) handed over to ${target} (slot ${div.slot}, gen ${generation})`)
         await this.activateDivision(taskId, divisionId, target, generation)
         this.forward(fromSession, target)
+        // Previous generation of this division is replaced; archive it so the sidebar holds only the active copy.
+        void this.sessionArchive?.archiveCopy(fromSession, `division ${divisionId} handed over to ${target}`).catch(() => {})
         return { moved: target }
       } catch (error) {
         const why = describe(error)

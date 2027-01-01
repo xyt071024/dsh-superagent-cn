@@ -59,6 +59,9 @@ function detectProfile(pkgFile: string | null): { profileName: string | null; pr
       }
       return { profileName: basename(profileDir), profileDir }
     }
+    // Loaded from a source checkout (e.g. running `vitest` inside another DSH host): never attribute the outer host's
+    // `DSH_PROFILE` / `DSH_HOME` installation to this checkout, or `installed` reads an unrelated profile's package.json.
+    return { profileName: null, profileDir: null }
   }
   const argv = process.argv
   for (let i = 0; i < argv.length; i++) {

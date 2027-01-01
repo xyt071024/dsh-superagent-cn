@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.9-10b981?style=flat-square" alt="Release v0.4.9"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.10-10b981?style=flat-square" alt="Release v0.4.9"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -113,11 +113,11 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 | Platform | Asset | Start / Install |
 |---|---|---|
-| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.9.zip` | Extract and run `start.cmd` |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.9.zip` | Extract and run `./start.sh` |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.9.zip` | Extract and run `./start.sh` |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.9.zip` | Extract and run `./start.sh` |
-| **Existing DSH Profile (plugin only)** | `Super-Agent-Plugin-v0.4.9.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.9.tgz` |
+| **Windows x64** (Node + DSH included) | `Super-Agent-Bundled-Windows-x64-v0.4.10.zip` | Extract and run `start.cmd` |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.10.zip` | Extract and run `./start.sh` |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.10.zip` | Extract and run `./start.sh` |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.10.zip` | Extract and run `./start.sh` |
+| **Existing DSH Profile (plugin only)** | `Super-Agent-Plugin-v0.4.10.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.10.tgz` |
 
 For a smooth first run, connect a model, check **Superagent → Settings** for division limits and daily token budget, and test on a small read-only audit task before wiring up external accounts. See the [Install Guide](https://xyt071024.github.io/dsh-superagent-cn/en/install.html) for details.
 

@@ -52,6 +52,7 @@ export interface HttpHost {
   readonly masterId: string
   readonly versions?: VersionTracker
   readonly divisions?: DivisionCoordinator
+  readonly recovery?: { summary(): { settled: boolean; markers: number; recoveries: number; crashLoopSuspected?: boolean } }
   /** Resolves once startup finishes or setup determines what is still missing. */
   readonly ready: Promise<void>
   /** Resolved deployment; throws if read while waiting for setup (`!configured()`). */
@@ -122,6 +123,7 @@ export function stateView(runtime: HttpHost) {
   return { setup: setupView(runtime), load: { ...executorLoad(runtime.store, runtime.executor.activeCount()),
     maxWorkers: settings.executor.maxWorkers },
     masterId: runtime.masterId, paused: settings.paused, health: runtime.health,
+    ...(runtime.recovery ? { recovery: runtime.recovery.summary() } : {}),
     ...(version ? { version } : {}) }
 }
 const views = (runtime: HttpHost): ViewHost => ({ store: runtime.store, sources: runtime.sources, links: runtime.links() })

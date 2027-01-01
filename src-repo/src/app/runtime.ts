@@ -49,6 +49,8 @@ import { mainTools, type MainToolsHost } from './tools/main.ts'
 import { executorTools, type ExecutorToolsHost } from './tools/executor.ts'
 import { UsageMeter } from './usage.ts'
 import { ContextArchiver } from './archive.ts'
+import { TurnResumeGuard } from './auto-resume.ts'
+import { SessionArchiveJanitor } from './session-archive.ts'
 import { DivisionCoordinator } from './divisions.ts'
 import { SessionRelay } from './relay.ts'
 import { VersionTracker } from './version-info.ts'
@@ -73,6 +75,10 @@ export class Runtime extends Service implements SourceHost {
   /** Today's token count, shared by every session this plugin drives so one daily limit covers all of them. */
   readonly usage: UsageMeter
   readonly archiver: ContextArchiver
+  /** Durable turn markers and crash-loop settle guard for restart recovery (adapted from `@deepseek-ai/dsh-session-auto-resume`). */
+  readonly recovery: TurnResumeGuard
+  /** Automatic sidebar archiving and quiescing of finished/superseded SA-derived copy sessions. */
+  readonly sessionArchive: SessionArchiveJanitor
   /** The Session handover: resumable, refused while state would be lost, committed once. */
   readonly relay: SessionRelay
   /** 多会话分工规划协调器（M07）。 */
@@ -210,6 +216,14 @@ export class Runtime extends Service implements SourceHost {
         divisionRelay: (taskId, divisionId, fromSession, percent) => this.relay.moveDivision(taskId, divisionId, fromSession, percent),
         isSubagent: session => sessions.isSubagent(session),
         subagentRelay: (fromSession, percent) => this.relay.moveSubagent(fromSession, percent) })
+      this.recovery = new TurnResumeGuard({ store,
+        sessions: { prompt: (sessionId, requestId, text, mode) => sessions.prompt(sessionId, requestId, text, mode === 'steer' ? 'steer' : 'queue') },
+        context: ctx,
+        report: (detail, state = 'ready') => archiveHealth.set({ state: state === 'error' ? 'error' : 'ready', detail, at: now() }) })
+      this.sessionArchive = new SessionArchiveJanitor({ context: ctx, store,
+        enabled: () => store.settings().budget.autoArchiveSessions ?? true,
+        report: (detail, state = 'ready') => archiveHealth.set({ state: state === 'error' ? 'error' : 'ready', detail, at: now() }) })
+      sessions.autoArchiveJanitor = this.sessionArchive
       const policyChanged: EngineForSettings['policyChanged'] = (from, to, effects) => { this.engine.policyChanged(from, to, effects) }
       this.settings = new Settings({ store, sources, engine: { policyChanged }, health: board, context: ctx, lifetime: this.lifetime, sessions,
         sourceHost: this, setup, requestPass: () => { this.passes.request() }, requestReview: ticket => this.executor.review(ticket) })
@@ -219,6 +233,9 @@ export class Runtime extends Service implements SourceHost {
       this.assessor = new MasterAssessor({ get engine() { return runtime.engine }, commands, get deployment() { return runtime.effectiveDeployment() }, effects,
         settings: () => store.settings(), paused: () => this.paused(), threadContext: trigger => sources.threadContext(trigger),
         deliver: (id, text) => sessions.prompt(runtime.masterId, id, text, 'steer'), candidateCard: candidate => candidateCard(links, candidate) })
+      // Let the division coordinator and relay reach the janitor (both are constructed earlier in `this`).
+      this.divisions.setSessionArchive?.(this.sessionArchive)
+      this.relay.setSessionArchive?.(this.sessionArchive)
       const outbox = this.outbox = new Outbox({ store, effects, sources, commands, paused: () => this.paused(),
         onSettled: (id, status, outcome) => this.divisions.syncDraftWithOutboxReceipt(id, status, outcome) })
       const { assessor, executor } = this
@@ -322,15 +339,40 @@ export class Runtime extends Service implements SourceHost {
     // moved-away window is lost or starts a second turn on work that already moved.
     this.relay.restoreRoutes()
     this.disposers.push(this.relay.install())
-    await this.relay.resume()
+    const recoveryPlan = this.recovery.assessAtStartup()
+    this.recovery.start()
+    this.disposers.push(this.ctx.on('session/event', (session, event) => {
+      try { this.recovery.observe(session.id, event as { type: string; data?: unknown }) } catch { /* marker writes must never break event fanout */ }
+    }))
+    if (recoveryPlan.action !== 'defer') await this.relay.resume()
     for (const id of this.settings.syncable()) await this.settings.sync(id).catch(() => { /* sync() records its failure in health. */ })
     // If stop() was called while awaiting setup, session creation, or policy sync, do not start background loops.
     if (this.closing()) return
-    this.executor.resume()
     this.passes.start()
     this.effects.start()
     this.archiver.start()
     this.divisions.startScheduler()
+    if (recoveryPlan.action === 'defer') {
+      // The previous process died during startup/recovery before its settle window: hold off the bulk restore of
+      // interrupted workers, relays and divisions for the backoff window, while keeping the panel, HTTP routes,
+      // channel intake and effect queue fully alive. If this run survives until the timer fires, restore once and
+      // restart the settle clock. `timer.unref` + `disposers` ensure it never outlives a normal shutdown.
+      const deferMs = recoveryPlan.deferMs
+      this.runtimeHealth.set({ state: 'ready', detail: `Orchestrator is ready; crash-loop backoff delayed work recovery by ${Math.round(deferMs / 1000)}s`, at: now() })
+      let deferred: ReturnType<typeof setTimeout> | undefined = setTimeout(() => {
+        deferred = undefined
+        if (this.closing()) return
+        this.recovery.start()
+        this.executor.resume()
+        void this.relay.resume().catch(() => {})
+        void this.divisions.resume().catch(() => {})
+        this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
+      }, deferMs)
+      deferred.unref?.()
+      this.disposers.push(() => { if (deferred !== undefined) clearTimeout(deferred) })
+      return
+    }
+    this.executor.resume()
     void this.divisions.resume().catch(() => {})
     this.runtimeHealth.set({ state: 'ready', detail: 'Orchestrator is ready', at: now() })
   }
@@ -365,6 +407,7 @@ export class Runtime extends Service implements SourceHost {
       get masterId() { return runtime.masterId }, ready, sourceLinks, versions, divisions,
       get deployment() { return runtime.effectiveDeployment() },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
+      get recovery() { return runtime.recovery },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
       checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
       panelConnect: this.panelConnect,
@@ -374,6 +417,9 @@ export class Runtime extends Service implements SourceHost {
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }
   private async shutdown(): Promise<void> {
     this.closingFlag = true; const passes = this.passes.stop(); const archive = this.archiver.stop(); this.divisions.stopScheduler(); this.stopped.abort()
+    this.outbox.dispose?.()
+    // A deliberate, graceful stop is not a crash: mark the run settled so the next start never applies crash-loop backoff.
+    try { this.recovery.markHostSettled(); this.recovery.stop() } catch { /* best-effort during shutdown */ }
     try {
       this.assessor.stop()
       // Every main-coordinator generation still loaded is stopped, not only the current one: an old window that is
