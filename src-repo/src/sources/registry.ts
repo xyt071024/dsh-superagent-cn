@@ -13,6 +13,8 @@ import type { ChannelLink, ChannelLinks, SourceInstance, SourceKind, TriggerCont
 export class SourceRegistry implements SourceScope {
   private readonly kinds = new Map<string, SourceKind>()
   private readonly health = new Map<string, HealthEntry>()
+  /** Per-instance health entries for suffixed instances (`qq:qq-work`), keyed by `<healthName>:<instanceId>`. */
+  private readonly instanceHealth = new Map<string, { kind: string; entry: HealthEntry }>()
   constructor(private readonly settings: () => Settings, private readonly board: Pick<HealthBoard, 'claim'> = new HealthBoard(),
     private readonly registered: (kind: SourceKind) => () => void = () => () => {}) {}
 
@@ -31,7 +33,13 @@ export class SourceRegistry implements SourceScope {
     for (const [name, entry] of entries) this.health.set(name, entry)
     this.kinds.set(kind.kind, kind as unknown as SourceKind)
     const unregistered = this.registered(kind as unknown as SourceKind)
-    return () => { this.kinds.delete(kind.kind); release(); unregistered() }
+    return () => {
+      this.kinds.delete(kind.kind)
+      for (const [key, item] of [...this.instanceHealth]) {
+        if (item.kind === kind.kind) { item.entry.release(); this.instanceHealth.delete(key) }
+      }
+      release(); unregistered()
+    }
   }
   /**
    * Returns the active health entries for `names`. A Source context writes through the entries it received when built,
@@ -73,7 +81,26 @@ export class SourceRegistry implements SourceScope {
     const configured = new Set(resolved.filter(instance => instance.installed).map(instance => instance.kind))
     const bare = [...this.kinds.values()].filter(kind => !configured.has(kind.kind))
       .map(kind => ({ ...this.resolve(kind, settings.sources[kind.kind]), installed: true }))
-    return [...resolved, ...bare].sort((a, b) => a.id.localeCompare(b.id))
+    const all = [...resolved, ...bare].sort((a, b) => a.id.localeCompare(b.id))
+    // Claim per-instance health entries for suffixed instances so their pollers never share or overwrite bare health.
+    for (const instance of all) if (instance.installed && instance.id !== instance.kind) this.ensureInstanceHealth(instance.id, instance.kind)
+    return all
+  }
+  /** Lazily claims and returns the health entry `<healthName>:<instanceId>` for a suffixed instance of a registered kind. */
+  instanceHealthEntry(kindName: string, instanceId: string): HealthEntry | undefined {
+    return this.ensureInstanceHealth(instanceId, kindName)
+  }
+  private ensureInstanceHealth(instanceId: string, kindName: string): HealthEntry | undefined {
+    const kind = this.kind(kindName)
+    if (!kind || instanceId === kind.kind) return undefined
+    const entryName = `${kind.health[0] ?? kind.kind}:${instanceId}`
+    const existing = this.instanceHealth.get(entryName)
+    if (existing) return existing.entry
+    try {
+      const entry = this.board.claim(entryName, { state: 'starting', detail: '' })
+      this.instanceHealth.set(entryName, { kind: kind.kind, entry })
+      return entry
+    } catch { return undefined }
   }
   instance<C extends Record<string, unknown>>(id: string, settings = this.settings()): SourceInstance<C> | undefined {
     const kind = this.kind(id)
@@ -88,23 +115,26 @@ export class SourceRegistry implements SourceScope {
   /** Validates each Source's part of a submitted Policy against its kind; policy parts for uninstalled Source kinds are kept as stored. */
   validatePolicy(parts: Record<string, Record<string, unknown>>): Record<string, Record<string, unknown> & { allowed: { id: string; name?: string }[] }> {
     return Object.fromEntries(Object.entries(parts).map(([id, part]) => {
-      const policy = this.kinds.get(id)?.policy
+      const policy = this.kind(id)?.policy
       // `admission` is validated by the Policy's own schema (shared across all kinds), while the kind validates the rest of its part.
       const { admission, ...rest } = part
       return [id, policy ? { ...policy.schema.parse(rest), admission: AdmissionTableSchema.parse(admission ?? {}) } : part as Record<string, unknown> & { allowed: { id: string; name?: string }[] }]
     }))
   }
   policyPart(id: string, settings = this.settings()) {
-    const policy = this.kinds.get(id)?.policy
+    const kind = this.kind(id)
+    const policy = kind?.policy
     if (!policy) return undefined
-    const { admission, ...rest } = settings.policy.sources[id] ?? {}
+    const stored = settings.policy.sources[id]
+    const { admission, ...rest } = stored ?? {}
     const parsed = policy.schema.safeParse(rest)
-    return { ...parsed.success ? parsed.data : policy.schema.parse({}), admission: AdmissionTableSchema.safeParse(admission ?? {}).data ?? {} }
+    const admissionValue = admission ?? (id !== kind.kind ? settings.policy.sources[kind.kind]?.admission : undefined)
+    return { ...parsed.success ? parsed.data : policy.schema.parse({}), admission: AdmissionTableSchema.safeParse(admissionValue ?? {}).data ?? {} }
   }
   channelAllowed(channel: { source: string; address: Record<string, string> }, settings = this.settings()): boolean {
-    const kind = this.kinds.get(channel.source)
+    const kind = this.kind(channel.source)
     if (!kind) return false
-    const instance = this.resolve(kind, settings.sources[channel.source])
+    const instance = this.resolve(kind, settings.sources[channel.source], channel.source)
     return instance.enabled && (kind.channel?.allowed?.(channel.address, instance.config) ?? true)
   }
   /** Environment variable declarations for every installed kind, whether enabled or disabled. */
@@ -132,19 +162,19 @@ export class SourceRegistry implements SourceScope {
   }
   private instanceById(id: string): SourceInstance | undefined { return this.instance(id) }
   link(channel: ChannelRef, links: ChannelLinks): ChannelLink {
-    const link = this.kinds.get(channel.source)?.channel?.link(channel.address, links)
+    const link = this.kind(channel.source)?.channel?.link(channel.address, links)
     return link ?? { url: '', label: { zh: channel.source, en: channel.source } }
   }
   find(query: string): { threads: string[]; terms: string[] } {
     const found = [...this.kinds.values()].flatMap(kind => kind.find ? [kind.find(query)] : [])
     return { threads: [...new Set(found.flatMap(item => item.threads))], terms: [...new Set(found.flatMap(item => item.terms))] }
   }
-  repliesTo(trigger: Trigger): string | undefined { return this.kinds.get(trigger.source)?.repliesTo?.(trigger) }
+  repliesTo(trigger: Trigger): string | undefined { return this.kind(trigger.source)?.repliesTo?.(trigger) }
   threadContext(trigger: Trigger, settings = this.settings()): TriggerContext | undefined {
-    const kind = this.kinds.get(trigger.source)
+    const kind = this.kind(trigger.source)
     const context = kind?.threadContext
     if (!kind || !context) return undefined
-    const { config } = this.resolve(kind, settings.sources[kind.kind])
+    const { config } = this.resolve(kind, settings.sources[trigger.source] ?? settings.sources[kind.kind], trigger.source)
     return {
       messageId: context.messageId(trigger),
       read: (commands, part, cursor) => context.read(commands, trigger, part, cursor, config),
@@ -156,11 +186,11 @@ export class SourceRegistry implements SourceScope {
     }
   }
   scope(input: { source: string; meta: Record<string, unknown> }, settings = this.settings()): ScopeResult {
-    const kind = this.kinds.get(input.source)
+    const kind = this.kind(input.source)
     const stored = settings.sources[input.source]
     // Without its kind plugin the stored scope cannot be evaluated, so a configured Source whose plugin is missing listens to nothing.
     if (!kind) return stored ? { listened: false, reason: 'source_not_installed' } : { listened: true, observed: false }
-    const instance = this.resolve(kind, stored)
+    const instance = this.resolve(kind, stored, input.source)
     if (!instance.enabled) return { listened: false, reason: 'source_disabled' }
     return kind.scope ? kind.scope({ meta: input.meta }, instance.config) : { listened: true, observed: false }
   }

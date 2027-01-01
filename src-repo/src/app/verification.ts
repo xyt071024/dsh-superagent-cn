@@ -52,25 +52,30 @@ export function extractExpectedFiles(brief: string): string[] {
   return [...out].slice(0, 20)
 }
 
-/** Split a simple command line into executable + args, honoring double/single quotes. */
+/** Split a simple command line into executable + args, honoring double/single quotes (and keeping explicit `""` empty args). */
 export function splitCommandLine(line: string): string[] {
   const parts: string[] = []
   const re = /"([^"]*)"|'([^']*)'|([^\s"']+)/g
-  for (const m of line.trim().matchAll(re)) parts.push(m[1] ?? m[2] ?? m[3] ?? '')
-  return parts.filter(Boolean)
+  for (const m of line.trim().matchAll(re)) {
+    if (m[1] !== undefined || m[2] !== undefined) parts.push(m[1] ?? m[2] ?? '')
+    else if (m[3]) parts.push(m[3])
+  }
+  return parts
 }
 
 /** Extract an explicit verification command if the brief names one (e.g. `验证命令: pnpm test`, `run npm test`, `运行 pnpm test`). */
 export function extractVerificationCommand(brief: string): { command?: string; args?: string[] } {
   const m = /(?:验证命令|测试命令|验收命令|verification[_ ]command)\s*[:：=]\s*`?([^`\n]+)`?/i.exec(brief)
     || /(?:run|execute|执行|运行)\s+`((?:npm|pnpm|yarn|npx|pytest|python|node|go|cargo|tsc|vitest|bun)[^`\n]*)`/i.exec(brief)
-    || /(?:run|execute|执行|运行)\s+((?:npm|pnpm|yarn|npx|pytest|python|node|go|cargo|tsc|vitest|bun)\s+[A-Za-z0-9_:./\\-]+(?:\s+--?[A-Za-z0-9_:=.-]+)*)/i.exec(brief)
+    || /(?:run|execute|执行|运行)\s+((?:npm|pnpm|yarn|npx|pytest|python|node|go|cargo|tsc|vitest|bun)\s+[^\n`]+)/i.exec(brief)
   if (!m || !m[1]) return {}
-  // "Run pnpm test to verify" / "npm test to verify": drop trailing purpose clause after " to " / " 看看" / " 并"
-  const cut = m[1].trim().replace(/\s+(?:to\s+(?:verify|check|test|make sure)|看看|并验证|再验证).*/i, '')
-  // Strip surrounding quotes/backticks that belong to quoting rather than an argument
-  const raw = cut.replace(/^`+|`+$/g, '')
-  const parts = splitCommandLine(raw)
-  if (!parts[0]) return {}
-  return { command: parts[0], args: parts.slice(1) }
+  // Strip surrounding backticks that belong to quoting rather than an argument, then split into tokens and cut any
+  // trailing purpose clause ("to verify", "in the repo root", "看看", "并…") rather than guessing with one greedy regex.
+  const raw = m[1].trim().replace(/^`+|`+$/g, '').replace(/\s*(?:;|；)\s*.*$/, '')
+  const tokens = splitCommandLine(raw)
+  if (!tokens[0]) return {}
+  const stopWords = new Set(['to', 'in', 'then', '看看', '并', '并验证', '并确认', '再验证', '并运行', '用来验证', '以验证'])
+  const stopIndex = tokens.findIndex((token, index) => index >= 2 && stopWords.has(token.toLowerCase()))
+  const parts = stopIndex >= 0 ? tokens.slice(0, stopIndex) : tokens
+  return { command: parts[0]!, args: parts.slice(1) }
 }

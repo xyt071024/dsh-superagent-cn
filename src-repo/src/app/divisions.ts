@@ -472,12 +472,16 @@ export class DivisionCoordinator {
         this.launching.add(key)
         this.globalLaunching++
         try {
-          // Re-check inside launch reservation that it is still queued
+          // Never launch a queued division ahead of its upstream dependencies (e.g. after a plan revision changed
+          // dependsOn while it sat in `queued`); check upstream readiness before reserving it.
+          const checkPlan = this.host.store.get(KV.sessions.divisions(fresh.taskId))
+          const checkDiv = checkPlan?.divisions.find(x => x.divisionId === div.divisionId)
+          if (!checkPlan || !checkDiv || !this.upstreamResolution(checkPlan, checkDiv).ready) continue
           let launchable = false
           this.host.store.atomic(() => {
             const p = this.host.store.get(KV.sessions.divisions(fresh.taskId))
             const d = p?.divisions.find(x => x.divisionId === div.divisionId)
-            if (p && d && d.status === 'queued') {
+            if (p && d && d.status === 'queued' && this.upstreamResolution(p, d).ready) {
               d.status = 'pending'
               d.updatedAt = now()
               p.updatedAt = d.updatedAt
@@ -488,11 +492,9 @@ export class DivisionCoordinator {
           if (launchable) {
             const latest = this.host.store.get(KV.sessions.divisions(fresh.taskId))!
             const cur = latest.divisions.find(x => x.divisionId === div.divisionId)!
-            const outputs = cur.dependsOn.map(depId => {
-              const dep = latest.divisions.find(d => d.divisionId === depId)!
-              return { divisionId: dep.divisionId, title: dep.title, result: dep.result ?? dep.latestProgress ?? '(completed)' }
-            })
-            await this.launchDivision(latest, cur, outputs)
+            const upstream = this.upstreamResolution(latest, cur)
+            if (!upstream.ready) continue
+            await this.launchDivision(latest, cur, upstream.outputs)
             started++
             active++
           }

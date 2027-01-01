@@ -433,7 +433,7 @@ The GitHub, Feishu, OneBot, mail and official QQ bot Sources have separate plugi
 | `tests/runtime-v045.spec.ts` | v0.4.5 decoupling: GitHub-unconfigured QQ trigger to local worker to Outbox reply, explicit fast-path intent gating, offline OneBot save-after-reachability, and token-only GitHub REST |
 | `tests/runtime-v046.spec.ts` | Structured handover snapshots, hybrid archiving, global division concurrency limit, upstream failure non-deadlock, code-level completion gate, permission inheritance and effort tiers |
 | `tests/runtime-v047.spec.ts` | v0.4.7 回归测试：普通新对话默认具备分工派工工具、聊天交接注入快照不自动唤醒重跑、验收返工不吞 event_id、全组终态一次汇总批报、单分工模型覆盖切换。 |
-| `tests/runtime-v048.spec.ts` | v0.4.8 回归测试：`stateDir`/`multiSession`/`isolateEnvironment` 开箱默认值、渠道禁用跳过预检与默认关闭微信/企微迁移、轮询退避、验收命令防覆盖与否定文件提及过滤 |
+| `tests/runtime-v048.spec.ts` | v0.4.8 回归测试：`stateDir`/`multiSession`/`isolateEnvironment` 开箱默认值、渠道禁用跳过预检与默认关闭微信/企微迁移、轮询退避、验收命令防覆盖与否定文件提及过滤、多参数验收命令与空参数解析、OneBot 多账号 Trigger 隔离、未配置可选渠道自检降噪与概览门控忽略计数口径 |
 | `tests/core-engine.spec.ts` | Domain rules on in-memory repositories: receiving, Eval, fan-out, resume and stop, interrupted Assignments, the pause, Policy changes, reports and outcomes, attaching, replies, failed deliveries and dismissed problems |
 | `tests/stage.spec.ts` | The Ticket stages, row by row |
 | `tests/policy.spec.ts` | Source scope, the gate, the admission table, Mandate revalidation, the Policy version, settings migrations and assessment outcomes |
@@ -484,7 +484,7 @@ The GitHub, Feishu, OneBot, mail and official QQ bot Sources have separate plugi
 | `tests/usage.spec.ts` | Token usage accounting and budget enforcement |
 | `tests/review-snapshot.spec.ts` | Detects changes to Git worktree contents and rejects unsupported workspaces |
 | `tests/qqbot-source.spec.ts` | Official QQ bot event handling, message delivery and Source registration |
-| `tests/multi-instance.spec.ts` | Instance identity: a suffixed id (`qq-work`) is the same kind as `qq`, an unregistered prefix invents nothing, and a kind with suffixes does not also offer a bare instance |
+| `tests/multi-instance.spec.ts` | Instance identity: a suffixed id (`qq-work`) is the same kind as `qq`, an unregistered prefix invents nothing, a kind with suffixes does not also offer a bare instance, and suffixed instances work end-to-end across scope, channelAllowed, policy lookup, per-instance health, setup checks, and settings views |
 | `tests/qq-source.spec.ts` | The OneBot Source on Windows: a `.cmd` program is wrapped in `cmd.exe`, `gh` binds its account through an isolated `GH_CONFIG_DIR`, and message segments flatten to readable text |
 | `tests/routing.spec.ts` | Routing: which approved model a difficulty picks, whether a hard ticket may be split, and that the approved order is the operator's rather than a ranking |
 | `tests/self-inspect.spec.ts` | Self-inspection: a gap is reported with the step that closes it, and a ticket whose directory is gone is found and repaired |

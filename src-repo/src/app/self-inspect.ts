@@ -11,7 +11,7 @@ import type { Settings } from '../policy.ts'
 import type { Store } from './store.ts'
 import type { SourceRegistry } from '../sources/registry.ts'
 import { assessOneBotInbound } from '../sources/qq.ts'
-import type { HealthMap } from './views/sources.ts'
+import { sourceHealth, type HealthMap } from './views/sources.ts'
 import type { RuntimeVersionInfo } from './version-info.ts'
 
 /** One thing the installation lacks, stated as the concrete next action rather than a category of problem. */
@@ -32,7 +32,7 @@ export interface Activity {
  * Every gap names the one action that closes it. "The mail Source is unconfigured" leaves the reader to work out what to
  * do, and that is the failure this function exists to avoid.
  */
-export function inspect(settings: Settings, sources: Pick<SourceRegistry, 'instances'>, health: HealthMap, store: Store,
+export function inspect(settings: Settings, sources: Pick<SourceRegistry, 'instances'> & Partial<Pick<SourceRegistry, 'kind'>>, health: HealthMap, store: Store,
   days = 7, version?: RuntimeVersionInfo): { gaps: Gap[]; activity: Activity; sources: { id: string; kind: string; enabled: boolean; state: string }[] } {
   const gaps: Gap[] = []
   if (version?.reloadRequired) {
@@ -43,18 +43,33 @@ export function inspect(settings: Settings, sources: Pick<SourceRegistry, 'insta
     })
   }
   const instances = sources.instances(settings)
+  const details = new Map<string, HealthMap[string] | undefined>()
   const list = instances.map(instance => {
-    const entry = health[instance.id]
+    const resolved = typeof sources.kind === 'function'
+      ? sourceHealth(sources as SourceRegistry, instance, health).health[0]
+      : health[instance.id]
+    const entry = resolved ?? health[instance.id]
+    details.set(instance.id, entry)
     return { id: instance.id, kind: instance.kind, enabled: instance.enabled, state: entry?.state ?? 'unknown' }
   })
   if (!list.some(source => source.enabled && source.state === 'ready')) {
     gaps.push({ code: 'noLiveSource', detail: 'No Source is receiving anything, so no work can arrive.',
       fix: 'Open Settings → Sources and finish the account fields of one Source; it reports 运行中 once a poll succeeds.' })
   }
+  /** True when an optional Source was never explicitly saved by the operator and only sits on factory defaults. */
+  const neverConfigured = (source: { id: string; kind: string }): boolean => {
+    if (typeof store.get !== 'function' || store.get(KV.settings.block(`source:${source.id}`)) !== undefined) return false
+    const cfg = instances.find(i => i.id === source.id)?.config ?? {}
+    const code = details.get(source.id)?.code
+    if (source.kind === 'feishu') return !String(cfg.cli ?? '').trim() && (code === undefined || code === 'feishuCliUnset')
+    if (source.kind === 'mail') return !String(cfg.address ?? '').trim() && (code === undefined || code === 'mailMissingAddress')
+    return false
+  }
   // `unknown` means the Source registered but has not reported yet — it is starting, not broken, so it gets no gap of its
   // own beyond the no-live-source one, which already covers an installation where nothing has come up.
   for (const source of list.filter(entry => entry.enabled && (entry.state === 'paused' || entry.state === 'error'))) {
-    gaps.push({ code: `source_${source.state}`, detail: `${source.id} is ${source.state}: ${health[source.id]?.detail ?? 'no detail'}`,
+    if (source.state === 'paused' && neverConfigured(source)) continue
+    gaps.push({ code: `source_${source.state}`, detail: `${source.id} is ${source.state}: ${details.get(source.id)?.detail || 'no detail'}`,
       fix: source.state === 'paused'
         ? `Open Settings → Sources → ${source.id} and supply what it is waiting for.`
         : `Open Settings → Sources → ${source.id}: its last poll failed, and the detail above names why.` })
@@ -62,8 +77,8 @@ export function inspect(settings: Settings, sources: Pick<SourceRegistry, 'insta
   // 检查已就绪的 OneBot 来源是否存在“网关登录正常但入站消息停滞（能发不能收）”隐患。
   const allStats = typeof store.read?.triggerStats === 'function' ? store.read.triggerStats('') : {}
   for (const instance of instances.filter(entry => entry.enabled && ['qq', 'wechat', 'wecom'].includes(entry.kind))) {
-    const entry = health[instance.id]
-    if (entry?.state !== 'ready') continue
+    const state = list.find(item => item.id === instance.id)?.state
+    if (state !== 'ready') continue
     const inbound = typeof store.get === 'function' ? store.get(KV.qq.inbound(instance.id)) : undefined
     const statsLastAt = allStats[instance.id]?.lastAt || undefined
     if (!inbound && !statsLastAt) continue

@@ -1,6 +1,7 @@
 /** Read-only Store queries for views, tools, and Source polling. */
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type { Decision, Thread, Trigger } from '../core/index.ts'
+import { GATE_FILTER_REASON_CODES } from '../policy.ts'
 import type { Dropped, Receipt, TimelinePlace } from './store.ts'
 
 export function storeReads(db: DatabaseSync) {
@@ -16,14 +17,20 @@ export function storeReads(db: DatabaseSync) {
     return result
   },
   /**
-   * Counts triggers arriving at or after `since` that passed source filtering and reached a decision,
-   * and how many accept/reopen decisions those same arrivals produced.
+   * Counts triggers arriving at or after `since` that passed source filtering, how many of those were rejected by the
+   * Policy gate before any LLM assessment (`gated`), how many reached a decision (`judged` excludes gate-filtered), and
+   * how many accept/reopen decisions those arrivals produced.
    */
-  flow: (since: string): { judged: number; accepted: number } => {
+  flow: (since: string): { judged: number; accepted: number; gated: number } => {
     const passed = "t.at >= ? AND NOT EXISTS (SELECT 1 FROM disposition s WHERE s.id = t.id AND json_extract(s.value, '$.filtered') IS NOT NULL)"
-    const judged = db.prepare(`SELECT COUNT(DISTINCT t.id) AS n FROM decision d, json_each(json_extract(d.value, '$.triggerIds')) j JOIN trigger t ON t.id = j.value WHERE ${passed}`).get(since)
+    const gateCodes = GATE_FILTER_REASON_CODES.map(() => '?').join(', ')
+    const gated = db.prepare(`SELECT COUNT(DISTINCT t.id) AS n FROM decision d, json_each(json_extract(d.value, '$.triggerIds')) j JOIN trigger t ON t.id = j.value
+      WHERE ${passed} AND json_extract(d.value, '$.kind') = 'ignore' AND EXISTS (SELECT 1 FROM json_each(json_extract(d.value, '$.reason')) r WHERE json_extract(r.value, '$.code') IN (${gateCodes}))`)
+      .get(since, ...GATE_FILTER_REASON_CODES)
+    const gatedCount = Number(gated?.n ?? 0)
+    const judgedRaw = db.prepare(`SELECT COUNT(DISTINCT t.id) AS n FROM decision d, json_each(json_extract(d.value, '$.triggerIds')) j JOIN trigger t ON t.id = j.value WHERE ${passed}`).get(since)
     const accepted = db.prepare(`SELECT COUNT(DISTINCT d.id) AS n FROM decision d, json_each(json_extract(d.value, '$.triggerIds')) j JOIN trigger t ON t.id = j.value WHERE json_extract(d.value, '$.kind') IN ('accept', 'reopen') AND t.at >= ?`).get(since)
-    return { judged: Number(judged?.n ?? 0), accepted: Number(accepted?.n ?? 0) }
+    return { judged: Math.max(0, Number(judgedRaw?.n ?? 0) - gatedCount), accepted: Number(accepted?.n ?? 0), gated: gatedCount }
   },
   triggers: (options: { source?: string; filtered?: boolean }, offset = 0, limit = 50): { items: Trigger[]; more: boolean } => {
     const where = [...(options.source ? ["json_extract(t.value, '$.source') = ?"] : []), ...(options.filtered ? ["json_extract(d.value, '$.filtered') IS NOT NULL"] : [])]

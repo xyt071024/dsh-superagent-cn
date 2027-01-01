@@ -14,8 +14,11 @@ export type HealthMap = Record<string, Health>
 export function sourceHealth(sources: SourceRegistry, instance: SourceInstance, health: HealthMap) {
   const kind = sources.kind(instance.kind)
   const starting: Health = { state: 'starting', detail: '' }
-  const parts = (kind?.health ?? []).map(name => {
-    const entry = health[name]
+  const names = kind?.health ?? []
+  const parts = names.map(name => {
+    // Suffixed instances read `<name>:<instanceId>` when present, falling back to `<name>` only for the bare instance.
+    const scopedKey = `${name}:${instance.id}`
+    const entry = instance.id !== (kind?.kind ?? instance.kind) && scopedKey in health ? health[scopedKey] : health[name]
     return { name, ...(!entry || (instance.enabled && entry.code === 'sourceOff') ? starting : entry) }
   })
   return { id: instance.id, title: kind?.title ?? { zh: instance.id, en: instance.id }, health: parts }

@@ -1,6 +1,6 @@
 # dsh-superagent
 
-> **Community-maintained release (`xyt071024/dsh-superagent-cn`, v0.4.8).** This directory is the full source tree of the community build; see the [project home](https://github.com/xyt071024/dsh-superagent-cn) and [CHANGELOG](https://github.com/xyt071024/dsh-superagent-cn/blob/main/CHANGELOG.md) for what changed on top of the upstream prototype.
+> **Community-maintained release (`xyt071024/dsh-superagent-cn`, v0.4.9).** This directory is the full source tree of the community build; see the [project home](https://github.com/xyt071024/dsh-superagent-cn) and [CHANGELOG](https://github.com/xyt071024/dsh-superagent-cn/blob/main/CHANGELOG.md) for what changed on top of the upstream prototype.
 
 > **Research prototype for reference only, not an official DeepSeek product.** This code grew out of our team's day-to-day development work, with much of the engineering done by coding agents. Treat it as research code, not production-ready software. It may still contain bugs, and its coding style and engineering practices may be inconsistent. Review and adapt it before using it in your own environment.
 >

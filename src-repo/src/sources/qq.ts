@@ -253,8 +253,10 @@ export function triggerOf(message: OneBotMessage, config: QqConfig, self: string
   const messageId = id(message.message_id)
   const replyToId = replyIdOf(message)
   const images = imageRefsOf(message)
+  // A suffixed instance (`qq-work`) namespaces its trigger ids by instance id so two gateways' sequential message_ids
+  // never collide; bare instances keep `qq:` so existing threads, triggers and parent links stay unchanged.
   return {
-    id: `qq:${messageId || `${threadOf(message)}:${at}`}`,
+    id: `${source || SOURCE}:${messageId || `${threadOf(message)}:${at}`}`,
     source,
     threads: [{ source, id: threadOf(message) }],
     // `source` is what a Policy list is looked up by, so an actor without it matches no list and every sender reads as a stranger.
@@ -326,33 +328,44 @@ export function pollBackoffMs(failures: number, pollSeconds: number): number {
  * its own cursor and its own health entry. Running them as separate loops keeps a dead endpoint from delaying a live one,
  * which a single loop reading both would do.
  */
-async function watch(ctx: SourceContext, source: string, signal: AbortSignal): Promise<void> {
+export async function watch(ctx: SourceContext, source: string, signal: AbortSignal): Promise<void> {
   await ctx.ready
   // A OneBot gateway needs nothing from the GitHub deployment, so this Source polls as soon as its own instances are
-  // enabled. Gating it on the deployment check left a person who only wanted QQ waiting behind a `gh` login they never
-  // needed, with every channel reporting "Waiting for the deployment check".
-  if (!ctx.instances(source).length) { ctx.report(source, health('paused', 'sourceOff')); return }
-  const ids = new Map<string, AbortController>()
+  // enabled. Keep the supervisor loop alive even with zero enabled instances so turning a Source on later starts polling
+  // immediately without restarting DSH.
+  const ids = new Map<string, { controller: AbortController; configKey: string }>()
   while (!signal.aborted) {
     const instances = ctx.instances<QqConfig>(source)
+    if (!instances.length) ctx.report(source, health('paused', 'sourceOff'))
+    const alive = new Set(instances.map(instance => instance.id))
+    // Stop loops whose instance was disabled or removed, and restart loops whose endpoint/token changed.
+    for (const [id, entry] of [...ids]) {
+      const found = instances.find(item => item.id === id)
+      const key = found ? JSON.stringify([found.config.endpoint, found.config.eventEndpoint, found.config.token]) : ''
+      if (!alive.has(id) || key !== entry.configKey) {
+        entry.controller.abort()
+        ids.delete(id)
+        if (!alive.has(id)) { try { ctx.report(id, health('paused', 'sourceOff')) } catch { /* ignore */ } }
+      }
+    }
     for (const instance of instances) {
       if (ids.has(instance.id)) continue
       const controller = new AbortController()
-      ids.set(instance.id, controller)
+      const configKey = JSON.stringify([instance.config.endpoint, instance.config.eventEndpoint, instance.config.token])
+      ids.set(instance.id, { controller, configKey })
       const stop = () => { controller.abort(); ids.delete(instance.id) }
       signal.addEventListener('abort', stop, { once: true })
       // Unhandled rejections terminate the DSH process, so an escape becomes that instance's health instead.
       void poll(ctx, source, instance.id, controller.signal).catch(() => {
-        ctx.report(instance.id, { state: 'error', detail: 'OneBot source stopped unexpectedly; check the bridge and restart the source' })
+        try { ctx.report(instance.id, { state: 'error', detail: 'OneBot source stopped unexpectedly; check the bridge and restart the source' }) } catch { /* ignore */ }
       }).finally(() => {
         signal.removeEventListener('abort', stop)
-        if (ids.get(instance.id) === controller) ids.delete(instance.id)
+        if (ids.get(instance.id)?.controller === controller) ids.delete(instance.id)
       })
     }
-    // An instance removed from settings stops on its own next tick, when its id no longer appears above.
     await pause(5_000, signal)
   }
-  for (const controller of ids.values()) controller.abort()
+  for (const entry of ids.values()) entry.controller.abort()
 }
 
 /** OneBot 入站健康观测记录结构（与 `KV.qq.inbound` 保持一致）。 */
@@ -475,7 +488,7 @@ export async function poll(ctx: SourceContext, source: string, instanceId: strin
         const stamp = id(message.message_id), scoped = `${expectedSelf}:${stamp}`
         const seen = new Set<string>(ctx.state.get(KV.qq.seen(instanceId)) ?? [])
         if (!seen.has(stamp) && !seen.has(scoped)) {
-          const trigger = triggerOf(message, config, expectedSelf, source)
+          const trigger = triggerOf(message, config, expectedSelf, instanceId)
           if (trigger) await ctx.receive(trigger)
           seen.add(scoped)
           ctx.state.set(KV.qq.seen(instanceId), [...seen].slice(-2000))
@@ -843,7 +856,12 @@ export function oneBotKind(kind: string, title: { zh: string; en: string }, desc
   },
   channel,
   threadContext,
-  repliesTo: trigger => typeof trigger.meta.replyToId === 'string' && trigger.meta.replyToId ? `qq:${trigger.meta.replyToId}` : undefined,
+  repliesTo: trigger => {
+    if (typeof trigger.meta.replyToId !== 'string' || !trigger.meta.replyToId) return undefined
+    const inst = trigger.source || kind
+    const prefix = inst === kind || !inst.startsWith(`${kind}-`) ? `${kind}:` : `${inst}:`
+    return `${prefix}${trigger.meta.replyToId}`
+  },
   find: query => {
     const group = /^(?:group:)?(\d{5,})$/.exec(query.trim())?.[1]
     return { threads: group ? [`${kind}:group:${group}`] : [], terms: [] }

@@ -16,8 +16,20 @@ export interface SetupHost {
   restart(): void
 }
 
+export const kindOfInstance = (id: string, config?: Record<string, unknown>): string => {
+  if (id in SETUP_FIELDS) return id
+  // Suffix instance (`qq-work`) matches its longest registered SETUP_FIELDS prefix.
+  const base = Object.keys(SETUP_FIELDS).filter(key => id.startsWith(`${key}-`)).sort((a, b) => b.length - a.length)[0]
+  if (base) return base
+  void config
+  return id
+}
 const setupFields = (settings: Settings) =>
-  JSON.stringify(Object.entries(SETUP_FIELDS).map(([id, keys]) => keys.map(key => settings.sources[id]?.config[key] ?? '')))
+  JSON.stringify(Object.entries(settings.sources).sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, item]) => {
+      const keys = SETUP_FIELDS[kindOfInstance(id, item.config)] ?? SETUP_FIELDS.github!
+      return keys.map(key => item.config[key] ?? '')
+    }))
 export const setupChanged = (before: Settings, after: Settings): boolean => setupFields(before) !== setupFields(after)
 
 /**
@@ -102,15 +114,23 @@ export class Setup {
   async checkAccounts(block: SettingsBlock, settings: Settings): Promise<void> {
     const { machine } = this.host
     const named = block.startsWith('source:') ? block.slice('source:'.length) : undefined
-    // Which Source instance the block belongs to; OneBot serves qq / wechat / wecom from one factory.
-    const instance = (kind: string, id: string) => ({ kind,
-      config: (settings.sources[id as keyof Settings['sources']]?.config ?? {}) as Record<string, unknown> })
-    const check = block === 'source:feishu' ? resolveFeishuBot(machine, settings.sources.feishu?.config, this.probe())
-      : named === 'qq' || named === 'wechat' || named === 'wecom' ? resolveOneBot(instance(named, named))
-        : named === 'mail' ? resolveMail(instance('mail', 'mail'))
-          : named === 'qqbot' ? resolveQqBotSettings(settings)
-            : resolveDeployment(machine, settings.sources.github?.config, this.probe(), this.path, this.currentHostEnv())
-    await check.catch((error: unknown) => { if (!(error instanceof SetupError) || error.place === named) throw error })
+    const config = named ? settings.sources[named]?.config ?? {} : {}
+    const sourceKind = named ? kindOfInstance(named, config) : undefined
+    const instance = sourceKind ? { kind: sourceKind, config } : undefined
+    const check = sourceKind === 'feishu' ? resolveFeishuBot(machine, config, this.probe())
+      : sourceKind === 'qq' || sourceKind === 'wechat' || sourceKind === 'wecom' ? resolveOneBot(instance!)
+        : sourceKind === 'mail' ? resolveMail(instance!)
+          : sourceKind === 'qqbot' ? resolveQqBotSettings(settings)
+            : sourceKind === 'github' || !named ? resolveDeployment(machine, settings.sources.github?.config, this.probe(), this.path, this.currentHostEnv())
+              : undefined
+    if (!check) return
+    await check.catch((error: unknown) => {
+      if (!(error instanceof SetupError)) throw error
+      if (!named) return // Non-source blocks (e.g. policy) keep ignoring deployment SetupErrors.
+      // A check for an account block that failed on that same platform must refuse the save (suffixed instance included);
+      // a failure belonging to another platform is ignored rather than blocking an unrelated account.
+      if (error.place === sourceKind || (sourceKind === 'qqbot' && error.place === 'qq')) throw error
+    })
   }
   async blockCommands(blocked: readonly string[]): Promise<void> {
     if (this.resolved) await writeEnvironment(this.resolved, blocked)

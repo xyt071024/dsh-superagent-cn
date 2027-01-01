@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.4.9 (2027-01-01)
+
+### 上下文压缩、新窗口交接与协作调度修复
+- 普通聊天原地压缩后不再自动发送 steer 唤醒消息（避免用户未发话时自己冒出回复）；ContextArchiver 跳过已被接替的旧会话，moveChatSession 拒绝已被接替的旧窗口再次交接分叉。
+- drainQueue 补起排队分工前严格核对前置依赖已全部进入终态，并传递 upstreamResolution 解析的真实上游成果而非占位字符串。
+
+### 多账号实例隔离与渠道、验收细节
+- 后缀实例（如 qq-work）的 scope/channelAllowed/link/epliesTo/	hreadContext 全部按所属 kind 解析并使用实例自身配置；Trigger source 存实例 id、后缀实例 Trigger ID 加实例前缀防撞车；支持实例级独立策略白名单与准入表（未配置回落到 kind）。
+- 后缀实例健康上报使用独立条目 <name>:<instanceId>，修复 ctx.report 抛错及 .catch 二次抛错导致宿主进程退出；OneBot 后缀实例支持通过 HTTP 新建且 Setup.checkAccounts/setupChanged 正确预检与热重载。
+- OneBot 监督循环在零启用实例时常驻运行；表单保存 OneBot 且网关已登录时自动探测回填 eventEndpoint；GitHub 轮询连续失败指数退避（封顶 5 分钟）；自检不再对从未配置的出厂飞书/邮箱报 source_paused。
+- 概览页 judged 扣除门控直接拦截的消息并归入 iltered；验收命令保留多段位置参数与 "" 空参数。
 ## v0.4.8 (2026-12-31)
 
 ### 默认体验与渠道修复

@@ -126,6 +126,12 @@ export function apply(ctx: Context): void {
 export function pollFailure(failures: number, threshold: number, error: unknown): Health | undefined {
   return failures >= threshold ? health('error', 'pollFailures', { count: String(failures), error: String(error) }) : undefined
 }
+/** Pure exponential backoff for consecutive GitHub poll failures: keeps the base interval until `freeRetries`, then doubles (capped at 5 min). */
+export function pollBackoffSeconds(failures: number, baseSeconds: number, freeRetries = 2): number {
+  const base = Math.max(60, baseSeconds || 60)
+  if (failures <= freeRetries) return base
+  return Math.min(300, base * Math.pow(2, Math.min(failures - freeRetries, 4)))
+}
 async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   let interval = 60
   let failures = 0
@@ -139,6 +145,7 @@ async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return
   while (!signal.aborted) {
     const config = ctx.config<GithubConfig>(SOURCE)
+    const base = config?.pollSeconds ?? 60
     try {
       if (config) interval = await pollRound(ctx, signal)
       else ctx.report('github', health('paused', 'sourceOff'))
@@ -148,7 +155,11 @@ async function watch(ctx: SourceContext, signal: AbortSignal): Promise<void> {
       const failed = pollFailure(failures, config?.failuresBeforeError ?? 1, error)
       if (!signal.aborted && failed) ctx.report('github', failed)
     }
-    await pause(Math.max(interval, ctx.config<GithubConfig>(SOURCE)?.pollSeconds ?? 60) * 1000, signal)
+    // Back off on consecutive failures so an unreachable GitHub or dead token does not spawn `gh` processes on every tick.
+    const wait = failures > 0
+      ? pollBackoffSeconds(failures, ctx.config<GithubConfig>(SOURCE)?.pollSeconds ?? base)
+      : Math.max(interval, ctx.config<GithubConfig>(SOURCE)?.pollSeconds ?? 60)
+    await pause(wait * 1000, signal)
   }
 }
 interface Round {

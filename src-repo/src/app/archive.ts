@@ -42,6 +42,8 @@ export interface ArchiverHost {
   turnCount?(session: string): number
   /** 归档完成后把交接文本交给该 Session，以 steer 投递。 */
   steer(id: string, requestId: string, text: string): Promise<void>
+  /** True when a session has already handed over to a newer session; superseded windows must not be compacted or relayed again. */
+  superseded?(session: string): boolean
   /** 归档结果写进健康面板，让人在界面上看得到。 */
   report(detail: string, state?: 'ready' | 'error'): void
   /**
@@ -136,6 +138,8 @@ export class ContextArchiver {
   private async check(percent: number): Promise<void> {
     for (const { id, agent } of this.host.managed()) {
       if (this.stopped) break
+      // Once a session has handed over to a successor it is history: compacting it or relaying it again would fork a branch.
+      if (this.host.superseded?.(id)) continue
       if (agent.status !== 'idle' || this.busy.has(id)) continue
       const cooldown = this.lastCooldownMs()
       if (Date.now() - (this.last.get(id) ?? 0) < cooldown) continue
@@ -191,8 +195,8 @@ export class ContextArchiver {
         const isChatLike = isPlain || isChatCoord
         const turns = this.host.turnCount ? this.host.turnCount(id) : 0
         const minTurns = cfg.relayMinTurns ?? 20
-        if (isChatLike && (mode === 'compact' || (mode === 'hybrid' && turns < minTurns))) {
-          await this.compactInPlaceShared(id, agent, compaction, meter, before, signal)
+        if (isChatLike && (mode === 'compact' || (mode === 'hybrid' && turns < minTurns) || !this.host.chatRelay)) {
+          await this.compactInPlaceShared(id, agent, compaction, meter, before, signal, true)
           return
         }
         if (isChatLike && this.host.chatRelay) {
@@ -203,7 +207,8 @@ export class ContextArchiver {
             this.host.report(`${id}: chat handed over to ${answer.moved} at ${Math.round(before * 100)}%`, 'ready')
             return
           }
-          await this.compactInPlaceShared(id, agent, compaction, meter, before, signal)
+          this.host.report(`${id}: no handover (${'refused' in answer ? answer.refused : 'unavailable'}); compacting chat in place`, 'ready')
+          await this.compactInPlaceShared(id, agent, compaction, meter, before, signal, true)
           return
         }
         // A ticket with a live Team or undelivered input cannot be moved without losing state, so the host answers
@@ -290,7 +295,7 @@ export class ContextArchiver {
     finally { clearTimeout(timer); signal.removeEventListener('abort', stopWait) }
   }
 
-  private async compactInPlaceShared(id: string, agent: Agent, compaction: Compaction, meter: Meter, before: number, signal: AbortSignal): Promise<void> {
+  private async compactInPlaceShared(id: string, agent: Agent, compaction: Compaction, meter: Meter, before: number, signal: AbortSignal, quiet = false): Promise<void> {
     const result = await compaction.compactNow({ session: agent.session, runMaintenance: agent.runMaintenance.bind(agent) }, signal)
     if (signal.aborted) return
     if (result === null) {
@@ -309,6 +314,9 @@ export class ContextArchiver {
     }
     this.unchanged.delete(id)
     this.host.report(`${id}: archived at ${Math.round(before * 100)}%, now ${Math.round(after * 100)}%`)
+    // A user's chat only compacts its history; it must not send an uninvited turn (waking the model and posting a reply)
+    // when the user has not typed anything. Workers and coordinators still get steered so they continue their work.
+    if (quiet) return
     await this.host.steer(id, `archived:${id}:${archivedAt}`,
       `The earlier part of this Session was archived at ${Math.round(before * 100)}% of its context window `
       + `(now ${Math.round(after * 100)}%). It is summarised in this history. Carry on with the work in progress: `

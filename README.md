@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.8-10b981?style=flat-square" alt="Release v0.4.8"></a>
+  <a href="https://github.com/xyt071024/dsh-superagent-cn/releases/latest"><img src="https://img.shields.io/badge/Release-v0.4.9-10b981?style=flat-square" alt="Release v0.4.9"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-38bdf8?style=flat-square" alt="MIT License"></a>
   <img src="https://img.shields.io/badge/Node.js-22.19%2B%20%7C%2024%2B-339933?style=flat-square" alt="Node.js">
   <img src="https://img.shields.io/badge/DSH-0.2.2%2B-6366f1?style=flat-square" alt="DeepSeek Harness">
@@ -42,7 +42,7 @@
 
 ## 用起来大概是什么体验
 
-在 DSH 的工作区里直接新建一个普通聊天就能提需求派工（v0.4.8 起默认 `multiSession: auto`）；也可以把预设切成 **「Super Agent · 自动分工协调」** 获得统一的协调提示与被动汇报行为。
+在 DSH 的工作区里直接新建一个普通聊天就能提需求派工（v0.4.9 起默认 `multiSession: auto`）；也可以把预设切成 **「Super Agent · 自动分工协调」** 获得统一的协调提示与被动汇报行为。
 
 > 上限说明：`maxSessions`（默认 5，可调）限制**单个任务**能开多少个分工对话；同时运行的所有分工会话总数由全局并发 `routing.globalMaxActive` 统一约束，超出部分自动排队补位。
 
@@ -88,7 +88,7 @@
 | **官方 QQ 机器人** | 填腾讯开放平台机器人凭据，按授权范围收发 |
 | **飞书 / 邮箱（含 Gmail）** | 飞书走 `lark-cli`（支持富文本和图片，没绑 `appId` / `appSecret` 会直接报清楚）；邮箱走标准 IMAP 收信 + SMTP 发信 |
 
-**v0.4.8 起各渠道独立就绪且随时可关**：QQ / 微信 / 企业微信 / 邮箱 / 官方 QQ 机器人只校验自己的配置，不卡在 GitHub 登录检查上；**开启状态下**修改连接配置会跑一次连接预检；**关闭渠道**时不做任何连接检查直接保存，关掉即停止轮询。
+**v0.4.9 起各渠道独立就绪且随时可关**：QQ / 微信 / 企业微信 / 邮箱 / 官方 QQ 机器人只校验自己的配置，不卡在 GitHub 登录检查上；**开启状态下**修改连接配置会跑一次连接预检；**关闭渠道**时不做任何连接检查直接保存，关掉即停止轮询。
 
 **关于扫码和网关，说实话**：接入已有第三方网关（NapCat、Lagrange、SnowLuma 等）时，扫码登录发生在网关那一侧。插件也带一个基于 Yogurt 的「一键下载内置 QQ 桥」，但受腾讯协议风控限制，**必须填写可用的 Sign API 签名服务地址与 Token 才能出二维码**，没有 Sign API 时请用已有网关。微信 / 企微需自备对应 OneBot 网关。`eventEndpoint`（事件 WebSocket）配上后才能实时收私聊。
 
@@ -116,11 +116,11 @@ curl -fsSL https://xyt071024.github.io/dsh-superagent-cn/install.sh | bash
 
 | 平台 | 文件 | 怎么启动 |
 |---|---|---|
-| **Windows x64**（自带 Node + DSH） | `Super-Agent-Bundled-Windows-x64-v0.4.8.zip` | 解压后运行 `start.cmd` |
-| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.8.zip` | 解压后运行 `./start.sh` |
-| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.8.zip` | 解压后运行 `./start.sh` |
-| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.8.zip` | 解压后运行 `./start.sh` |
-| **已有 DSH 环境（仅装插件）** | `Super-Agent-Plugin-v0.4.8.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.8.tgz` |
+| **Windows x64**（自带 Node + DSH） | `Super-Agent-Bundled-Windows-x64-v0.4.9.zip` | 解压后运行 `start.cmd` |
+| **macOS Apple Silicon (arm64)** | `Super-Agent-Bundled-macOS-arm64-v0.4.9.zip` | 解压后运行 `./start.sh` |
+| **macOS Intel (x64)** | `Super-Agent-Bundled-macOS-x64-v0.4.9.zip` | 解压后运行 `./start.sh` |
+| **Linux x64** | `Super-Agent-Bundled-Linux-x64-v0.4.9.zip` | 解压后运行 `./start.sh` |
+| **已有 DSH 环境（仅装插件）** | `Super-Agent-Plugin-v0.4.9.tgz` | `dsh plugin add ./Super-Agent-Plugin-v0.4.9.tgz` |
 
 装完第一次跑，建议先在面板配好模型，去「超级代理人 → 设置」扫一眼分工上限和每日 Token 预算，然后找一个只读盘点任务（比如让它分头核对项目的 README、配置示例和更新日志再汇总）试一遍手感，顺手了再接外部账号。更多细节可以看 [安装说明](https://xyt071024.github.io/dsh-superagent-cn/install.html)。
 

@@ -256,7 +256,16 @@ function routes(runtime: HttpHost): Routes {
     'POST executor/pause': async ({ body }) => runtime.settings.pause(z.object({ paused: z.boolean() }).parse(await body()).paused, 'panel'),
     'PUT settings/:block': async ({ params, body }) => {
       const block = SettingsBlockSchema.parse(params.block)
+      // A new suffixed account instance (`source:qq-work`) is allowed when its base kind is installed; a brand-new id of
+      // an uninstalled kind or a non-suffixed unknown id is refused as before.
       const known = !block.startsWith('source:') || runtime.sources.instances().some(instance => `source:${instance.id}` === block)
+        || (() => {
+          const id = block.slice(7)
+          if (!id.includes('-')) return false
+          const kindId = typeof runtime.sources.kind === 'function' ? runtime.sources.kind(id)?.kind : undefined
+          // Only OneBot kinds run a loop per instance; other kinds read their bare config and would never poll a suffix.
+          return !!kindId && ['qq', 'wechat', 'wecom'].includes(kindId)
+        })()
       if (!known) throw new RouteError(404, 'Source not found')
       const request = SaveRequest.parse(await body())
       return runtime.settings.save(block, request.value, request.revision, 'panel')

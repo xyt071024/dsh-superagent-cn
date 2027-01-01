@@ -220,7 +220,26 @@ export class Settings {
     if (stale()) throw new SettingsConflict('Settings changed during the checks. Reload before saving.')
     // Re-read current settings after async checks in case unrelated blocks were saved concurrently.
     const old = store.settings()
-    const settings = rules.merge(old, parsed, id)
+    let merged = rules.merge(old, parsed, id)
+    // OneBot form saves: when eventEndpoint is left blank and private messages are on, best-effort probe the bridge's
+    // WebSocket so operators who fill the plain form (instead of the QR connect card) get private messages too.
+    if (block.startsWith('source:') && kind === 'source') {
+      const cfg = (merged.sources[id]?.config ?? {}) as Record<string, unknown>
+      const instKind = sources.kind(id)?.kind
+      if (merged.sources[id]?.enabled && instKind && ['qq', 'wechat', 'wecom'].includes(instKind)
+        && cfg.privateMessages !== false && !(typeof cfg.eventEndpoint === 'string' && cfg.eventEndpoint.trim())
+        && typeof cfg.endpoint === 'string' && cfg.endpoint.trim()) {
+        const { checkOneBotLogin, probeOneBotWebSocket } = await import('./integrations.ts')
+        const endpoint = cfg.endpoint.trim().replace(/\/+$/, '')
+        const token = typeof cfg.token === 'string' ? cfg.token : ''
+        const st = await checkOneBotLogin(endpoint, token).catch(() => ({ reachable: false, authFailed: false, loggedIn: false }))
+        if (st.reachable && st.loggedIn) {
+          const ws = await probeOneBotWebSocket(endpoint, token).catch(() => undefined)
+          if (ws) merged = { ...merged, sources: { ...merged.sources, [id]: { ...merged.sources[id]!, config: { ...cfg, eventEndpoint: ws } } } }
+        }
+      }
+    }
+    const settings = merged
     if (JSON.stringify(SettingsSchema.parse(settings)) === JSON.stringify(old)) {
       const delivery = await sessions.delivery(`settings:${block}`)
       return { saved: true, revision: store.blockRevision(block), policy_changed: false, restarting: false, context_delivery: delivery }
@@ -277,7 +296,7 @@ export class Settings {
   syncable(): string[] {
     const { sources } = this.host
     if (!this.host.setup.configured()) return []
-    return sources.instances().filter(instance => instance.installed && instance.enabled).flatMap(instance => {
+    return sources.instances().filter(instance => instance.installed && instance.enabled && instance.id === instance.kind).flatMap(instance => {
       const sync = sources.kind(instance.id)?.policy?.sync
       const part = sources.policyPart(instance.id)
       return sync && part && sync.ready(part) ? [instance.id] : []

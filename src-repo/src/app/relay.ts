@@ -476,6 +476,16 @@ export class SessionRelay {
         }
         return fromSession
       })()
+      // Refuse to relay a chat window that has already been superseded by a successor (ticket/division/coordinator relays
+      // do the same via their `current` pointer; chatRelay chains by root, so look up `previous` across all chat records too).
+      const supersededBy = this.routes.get(fromSession) ?? (() => {
+        for (const name of store.keys(KV.sessions.chatRelay)) {
+          const rec = store.get(name)
+          if (rec && rec.current !== fromSession && rec.previous?.includes(fromSession)) return rec.current
+        }
+        return undefined
+      })()
+      if (supersededBy && supersededBy !== fromSession) return { refused: `chat already runs on ${supersededBy}, not ${fromSession}` }
       const existing = store.get(KV.sessions.chatRelay(root))
       const agent = this.host.context.agents.get(fromSession as SessionId)
       if (!agent) return { refused: `Session ${fromSession} is not loaded` }

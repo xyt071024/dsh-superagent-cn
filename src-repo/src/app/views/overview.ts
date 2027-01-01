@@ -44,7 +44,7 @@ export function overview(host: ViewHost, health: HealthMap, policyVersionValue: 
   const instances = sources.instances()
   const running = instances.filter(instance => instance.enabled && instance.installed).map(instance => sourceHealth(sources, instance, health))
   // Exclude source-owned and policy-sync health entries so only core runtime errors surface as `runtime-error`.
-  const sourceParts = new Set(instances.flatMap(instance => sources.kind(instance.kind)?.health ?? []))
+  const sourceParts = new Set(instances.flatMap(instance => (sources.kind(instance.kind)?.health ?? []).flatMap(name => [name, `${name}:${instance.id}`])))
   const problems = [
     ...(setup ? [{ kind: 'setup' as const, ...setup }] : []),
     ...(running.length ? [] : [{ kind: 'no-source' as const }]),
@@ -66,13 +66,16 @@ export function overview(host: ViewHost, health: HealthMap, policyVersionValue: 
   ]
   const open = store.tickets.open().sort(newestFirst)
   const stats = Object.values(store.read.triggerStats(since))
-  const received = stats.reduce((sum, item) => sum + item.received, 0), filtered = stats.reduce((sum, item) => sum + item.filtered, 0)
+  const received = stats.reduce((sum, item) => sum + item.received, 0), sourceFiltered = stats.reduce((sum, item) => sum + item.filtered, 0)
   const judgement = store.read.flow(since)
+  const gated = judgement.gated ?? 0
+  // Gate-rejected messages never reach an LLM assessment, so count them under `filtered` rather than `judged`.
+  const filtered = Math.min(received, sourceFiltered + gated)
   return {
     problems,
     person: open.filter(ticket => ticketStage(ticket).stage === 'person').map(ticket => ticketRow(view, ticket)),
     executor: { ...load, maxWorkers: settings.executor.maxWorkers, idle: open.filter(ticket => ticketStage(ticket).stage === 'idle').length },
-    flow: { received, filtered, triggers: received - filtered, judged: judgement.judged, accepted: judgement.accepted,
+    flow: { received, filtered, gated, triggers: Math.max(0, received - filtered), judged: judgement.judged, accepted: judgement.accepted,
       evaluating: evaluating.length, dropped: store.read.droppedSince(since) },
     policyVersion: policyVersionValue,
   }

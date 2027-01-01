@@ -188,6 +188,7 @@ export class Runtime extends Service implements SourceHost {
         chatRelay: (sessionId, percent) => this.relay.moveChatSession(sessionId, percent),
         isCoordinator: id => id === this.masterCurrent || sessions.isChatCoordinator(id),
         isPlainChat: id => sessions.isPlainChat(id),
+        superseded: id => this.relay.superseded(id),
         isChatCoordinator: id => id !== this.masterCurrent && sessions.isChatCoordinator(id),
         turnCount: id => {
           const agent = this.ctx.agents.get(id as SessionId)
